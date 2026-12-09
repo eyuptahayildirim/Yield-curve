@@ -1,0 +1,4 @@
+date,isin,type,amount_mn,yield_pct,note
+# Satır örnekleri (başındaki # işaretini silip kullanın):
+# 2026-12-03,TRT110930T36,TCMB_ALIM,305.6,,TCMB doğrudan alım — kabul edilen net tutar (milyon TL); yield_pct = ihalenin ortalama BİLEŞİK getirisi
+# 2027-01-01,,REJIM,,,Stopaj değişikliği — isin boş = tüm seriler

@@ -1,0 +1,5 @@
+ppk_date,change_bp,prob
+# Desk senaryosu örneği (başındaki # işaretini silip kendi olasılıklarınızı girin):
+# 2027-01-21,-100,0.3
+# 2027-01-21,-150,0.5
+# 2027-01-21,-200,0.2

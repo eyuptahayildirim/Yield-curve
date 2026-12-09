@@ -1,0 +1,8 @@
+numpy>=1.24
+scipy>=1.10
+pandas>=2.0
+matplotlib>=3.7
+openpyxl>=3.1
+python-dateutil>=2.8
+# Bloomberg API (sadece Bloomberg'den veri çekerken gerekli):
+#   pip install --index-url=https://blpapi.bloomberg.com/repository/releases/python/simple/ blpapi

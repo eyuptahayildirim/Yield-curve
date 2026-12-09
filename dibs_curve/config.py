@@ -1,0 +1,138 @@
+"""Tüm ayarlar tek yerde. settings.py içinden değiştirin."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import pandas as pd
+
+# TCMB takviminden (tcmb.gov.tr > Duyurular > Takvim). 2027'nin ikinci yarısı
+# henüz açıklanmadı; açıklandığında buraya ekleyin.
+PPK_DATES_DEFAULT = [
+    "2026-01-22", "2026-03-12", "2026-04-22", "2026-06-11", "2026-07-23",
+    "2026-09-10", "2026-10-22", "2026-12-10",
+    "2027-01-21", "2027-03-18", "2027-04-22", "2027-06-10",
+]
+
+
+@dataclass
+class Config:
+    # ---------------------------------------------------------------- Bloomberg
+    bbg_host: str = "localhost"
+    bbg_port: int = 8194
+    # Menkul kıymet kimliği şablonu. Excel'de =BDP(...) ile çalıştığını
+    # gördüğünüz formatı yazın. {isin} ve {pcs} yer tutucuları doldurulur.
+    sec_template: str = "/isin/{isin}@{pcs}"
+    sec_template_no_pcs: str = "/isin/{isin}"
+    # Fiyat kaynağı (pricing source). Hangi kaynağın BİST / banka kotasyonu
+    # olduğunu Terminal'de ALLQ ekranından kontrol edin. None = varsayılan kaynak.
+    pricing_source: str | None = None
+    # Gecelik çıpa faizi (ör. TLREF) için Bloomberg tickerı — Terminal'de doğrulayın.
+    # None ise eğrinin ilk segmenti de veriden tahmin edilir.
+    anchor_ticker: str | None = None
+    anchor_field: str = "PX_LAST"
+
+    # ---------------------------------------------------------------- evren
+    exclude_isin_prefixes: tuple = ("TRD",)  # TRD = kira sertifikaları
+    curve_kinds: tuple = ("FIXED", "ZERO")
+    min_days_to_maturity: int = 10
+    settle_lag_days: int = 0  # T+0 = 0, T+1 = 1 (iş günü)
+
+    # ---------------------------------------------------------------- kotasyon kalitesi / ağırlık
+    max_ba_bp_good: float = 40.0  # alış-satış makası bundan genişse "iyi kotasyon" sayılmaz
+    ba_floor_bp: float = 3.0  # ağırlıkta alt sınır (1/max(makas, taban))
+    last_only_ba_bp: float = 60.0  # sadece son fiyat varsa varsayılan makas
+    use_last_if_no_quote: bool = True
+    volume_weight: float = 0.5  # 0 = hacim ağırlığı yok
+    benchmark_isins: list = field(default_factory=list)  # boşsa hacme göre otomatik
+    benchmark_mult: float = 5.0  # fiyatlama eğrisinde gösterge tahvil ağırlık çarpanı
+    benchmark_buckets: tuple = (0.0, 1.0, 3.0, 6.0, 50.0)  # otomatik seçim vade dilimleri (yıl)
+    benchmark_lookback_days: int = 20
+
+    # ---------------------------------------------------------------- fiyatlama eğrisi (katman 1)
+    ppk_dates: list = field(default_factory=lambda: list(PPK_DATES_DEFAULT))
+    ppk_effective_lag_days: int = 1  # karar gününden kaç gün sonra geçerli
+    knot_tenors: tuple = (0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 7.0, 10.0)
+    min_knot_gap_after_steps: float = 0.25
+    lam_step: float = 1e-3  # PPK basamağı büyüklüğü cezası (1. fark) — "değişim yok" önseli
+    lam_step2: float = 5e-2  # basamak büyüklüklerinin değişimi cezası (2. fark) — testere dişini engeller
+    lam_curv: float = 2e-3  # düğüm forward'larının eğrilik cezası
+    robust_scale_bp: float = 15.0  # Huber ölçeği (bp): bundan büyük hatalar daha az ağırlık alır
+    hard_outlier_bp: float = 75.0  # bundan büyük ve aşağıdaki MAD eşiğini aşan baskılar atılır
+    hard_outlier_mad_k: float = 6.0
+
+    # ---------------------------------------------------------------- adil değer eğrisi (katman 2)
+    # "smooth"  : PPK basamaklarını koruyan, göstergeye ekstra ağırlık vermeyen, daha pürüzsüz eğri
+    # "svensson": klasik Svensson (PPK basamaklarını göremez; ön uçta sistematik sapma üretebilir)
+    fair_value_model: str = "smooth"
+    fv_knot_tenors: tuple = (1.0, 2.0, 3.0, 5.0, 7.0, 10.0)
+    fv_lam_curv: float = 5e-2
+    sv_fix_tau: bool = True  # istikrar için tau'ları sabitle
+    sv_tau1: float = 1.0
+    sv_tau2: float = 4.0
+    sv_use_benchmark_mult: bool = False
+
+    # ---------------------------------------------------------------- analitik
+    spread_halflife_days: float = 10.0  # likit olmayan seri spread'i için EWMA yarı ömrü
+    z_window: int = 60
+    z_min_periods: int = 20
+    krd_tenors: tuple = (0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0)
+    carry_horizon_days: int = 30
+    funding_rate_pct: float | None = None  # None = çıpa (TLREF) kullanılır
+
+    # ---------------------------------------------------------------- sinyal / backtest
+    # Sinyal kaynağı: "pc" = gösterge (fiyatlama) eğrisine spread — hedge'lenebilir ölçü
+    #                 "fv" = adil değer eğrisi sapması, "sv" = Svensson sapması
+    # Gerçek veride hangisinin işe yaradığını backtest sayfası gösterir.
+    signal_source: str = "pc"
+    z_entry: float = 1.5
+    z_exit: float = 0.25
+    cost_mult: float = 1.0  # sapma >= cost_mult * makas olmalı
+    max_hold_days: int = 20
+    loo_every_n_days: int = 5
+    loo_warmup_days: int = 30
+    unc_mult: float = 1.0  # sinyal için avantaj >= unc_mult × eğri belirsizliği (Kalman bulutu) olmalı
+
+    # ---------------------------------------------------------------- olay takvimi (TCMB alımları vb.)
+    event_exclude_types: tuple = ("TCMB_ALIM", "HAZINE_GERI_ALIM")
+    event_exclude_days: int = 0  # 0 = sadece olay günü; 1 = ertesi iş günü de eğriden çıkar
+    event_signal_block: dict = field(default_factory=lambda: {"TCMB_ALIM": "SAT", "HAZINE_GERI_ALIM": "SAT"})
+    event_signal_block_days: int = 5  # alımdan sonra kaç iş günü SAT sinyali engellenir
+    auction_ba_bp: float = 6.0  # ihale getirisi gözlem olarak kullanılırken varsayılan "makas"
+    free_float_power: float = 1.0  # ağırlık *= serbest_dolaşım ** bu
+
+    # ---------------------------------------------------------------- bireysel yatırımcı vergisi
+    # %0 uygulaması 31.12.2026'ya kadar alınan DİBS'ler için geçerli; uzatılmazsa 10 yapın.
+    # Yaklaşık hesap: kupon ve itfa (100 - temiz fiyat) kazancı stopaja tabi. Vergi ekibiyle teyit edin.
+    retail_withholding_pct: float = 0.0
+
+    # ---------------------------------------------------------------- Kalman filtresi (dinamik bulut)
+    use_kalman: bool = True
+    kf_q_bp_day: float = 10.0  # forward'ların günlük süreç gürültüsü (bp, 1σ)
+    kf_corr_len_years: float = 1.5  # süreç gürültüsünün vadeler arası korelasyon uzunluğu
+    kf_jump_bp: float = 35.0  # PPK karar gününde ön uç forward'lara eklenen sıçrama belirsizliği (bp)
+    kf_jump_horizon_years: float = 2.0  # sıçramanın etkilediği vade ufku
+    kf_init_bp: float = 150.0  # başlangıç belirsizliği (eğri)
+    kf_mean_q_bp_day: float = 0.5  # kalıcı spread (μ) günlük rastgele yürüyüş (bp)
+    kf_dev_sd_bp: float = 8.0  # geçici sapmanın (d) durağan standart sapması (bp)
+    kf_dev_halflife_days: float = 10.0  # geçici sapmanın yarı ömrü (iş günü)
+    kf_spread_init_bp: float = 25.0  # yeni seri / başlangıç kalıcı spread belirsizliği (bp)
+    kf_regime_bp: float = 15.0  # REJIM olayında kalıcı spread'lere eklenen belirsizlik (bp)
+    kf_obs_floor_bp: float = 2.0  # gözlem gürültüsü alt sınırı (yarım makas ile)
+    kf_use_last_only: bool = False  # sadece "son fiyat" olan (alış-satış yok) kotasyonları filtreye sok
+    kf_last_only_bp: float = 30.0  # kullanılırsa gözlem gürültüsü
+    kf_bench_sd_bp: float = 1.0  # gösterge spread'i ≈ 0 kısıtının toleransı
+    kf_huber_k: float = 3.0  # standart inovasyon bunu aşarsa gözlem gürültüsü büyütülür
+    kf_iters: int = 4  # yinelemeli EKF adımı
+    kf_event_spread_bp: float = 25.0  # TCMB alımı olan seride spread'e eklenen sıçrama belirsizliği
+
+    # ---------------------------------------------------------------- PPK senaryoları
+    scn_surprises_bp: tuple = (-200, -100, -50, 0, 50, 100)  # bir sonraki PPK için sürpriz ızgarası
+    scn_decay_years: float = 1.0  # son bilinen PPK sonrası sürprizin forward'lardaki sönümü
+
+    def ppk_effective(self) -> list[pd.Timestamp]:
+        return [pd.Timestamp(d) + pd.Timedelta(days=self.ppk_effective_lag_days) for d in self.ppk_dates]
+
+    def sec_id(self, isin: str) -> str:
+        if self.pricing_source:
+            return self.sec_template.format(isin=isin, pcs=self.pricing_source)
+        return self.sec_template_no_pcs.format(isin=isin)

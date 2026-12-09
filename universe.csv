@@ -1,0 +1,3 @@
+isin
+# Her satıra bir ISIN yazın (TL cinsi Hazine tahvilleri ve bonoları).
+# Örneğin Bloomberg SRCH sonucundan ISIN sütununu buraya yapıştırın.

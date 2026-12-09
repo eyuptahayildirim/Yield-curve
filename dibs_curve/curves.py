@@ -1,0 +1,316 @@
+"""İki katmanlı eğri.
+
+Katman 1 — Fiyatlama / hedge eğrisi (PricingCurve)
+    Anlık forward f(t):
+      * [0, ilk PPK)                  : gecelik çıpa (TLREF) — sabit
+      * PPK tarihleri arası           : sabit (basamak) — her toplantıda sıçrayabilir
+      * son bilinen PPK'dan sonra     : düğümler arası doğrusal, son düğümden sonra düz
+    D(t) = exp(-∫ f). Ağırlıklı en küçük kareler (getiri-bp cinsinden fiyat hatası),
+    gösterge tahvillere yüksek ağırlık, basamak ve eğrilik cezası, soft-L1 sağlam kayıp.
+
+Katman 2 — Adil değer eğrisi
+    Varsayılan: aynı PPK-basamaklı yapı, ama göstergeye ekstra ağırlık yok, daha az düğüm
+    ve daha güçlü pürüzsüzlük cezası. Amacı fiyatlamak değil, sapma (rich/cheap) üretmek.
+    Karşılaştırma için klasik Svensson da (SvenssonCurve) her gün tahmin edilir.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.optimize import least_squares
+
+from .bonds import CFBlock, model_yields
+from .config import Config
+from .data import Snapshot
+
+
+# ====================================================================== temel sınıf
+class DiscountCurve:
+    def df(self, t):
+        return np.exp(-self.cum(np.asarray(t, dtype=float)))
+
+    def cum(self, t):  # ∫0^t f
+        raise NotImplementedError
+
+    def zero_cont(self, t):
+        t = np.maximum(np.asarray(t, dtype=float), 1e-6)
+        return self.cum(t) / t
+
+    def zero_annual(self, t):
+        return np.expm1(self.zero_cont(t))
+
+    def fwd(self, t):
+        raise NotImplementedError
+
+    def par_yield_annual(self, T, freq: int = 2):
+        """Yarı yıllık kuponlu par tahvilin yıllık bileşik eşdeğer getirisi."""
+        T = np.atleast_1d(np.asarray(T, dtype=float))
+        out = np.empty_like(T)
+        h = 1.0 / freq
+        for k, tt in enumerate(T):
+            if tt <= h:
+                out[k] = (1.0 / self.df(tt)) ** (1.0 / tt) - 1.0
+                continue
+            times = tt - np.arange(int(np.ceil(tt / h - 1e-9)))[::-1] * h  # vadeden geriye kupon tarihleri
+            times = times[times > 1e-9]
+            dfs = self.df(times)
+            acc_frac = 1.0 - times[0] / h  # işlemiş faiz oranı (dönem başından bugüne)
+            # temiz fiyat = 100  <=>  kirli = 100 + işlemiş faiz
+            c = freq * (1.0 - dfs[-1]) / (dfs.sum() - acc_frac)
+            out[k] = (1.0 + c / freq) ** freq - 1.0
+        return out
+
+    def price(self, block: CFBlock):
+        return block.price(self.df)
+
+
+# ====================================================================== katman 1
+class PricingCurve(DiscountCurve):
+    def __init__(self, step_bounds: np.ndarray, step_fwds: np.ndarray, knots: np.ndarray, knot_fwds: np.ndarray):
+        self.s = np.asarray(step_bounds, dtype=float)  # [0, p1, ..., pK]
+        self.fs = np.asarray(step_fwds, dtype=float)  # uzunluk K
+        self.k = np.asarray(knots, dtype=float)  # [pK, k1, ..., kN]
+        self.g = np.asarray(knot_fwds, dtype=float)
+        self.Cs = np.concatenate([[0.0], np.cumsum(self.fs * np.diff(self.s))])
+        dk = np.diff(self.k)
+        self.Cg = self.Cs[-1] + np.concatenate([[0.0], np.cumsum(0.5 * (self.g[:-1] + self.g[1:]) * dk)])
+
+    def cum(self, t):
+        t = np.asarray(t, dtype=float)
+        out = np.empty_like(t)
+        sK = self.s[-1]
+        m1 = t < sK
+        if m1.any():
+            j = np.clip(np.searchsorted(self.s, t[m1], side="right") - 1, 0, len(self.fs) - 1)
+            out[m1] = self.Cs[j] + self.fs[j] * (t[m1] - self.s[j])
+        kN = self.k[-1]
+        m2 = (~m1) & (t < kN)
+        if m2.any():
+            tt = t[m2]
+            j = np.clip(np.searchsorted(self.k, tt, side="right") - 1, 0, len(self.k) - 2)
+            dt = tt - self.k[j]
+            slope = (self.g[j + 1] - self.g[j]) / (self.k[j + 1] - self.k[j])
+            out[m2] = self.Cg[j] + self.g[j] * dt + 0.5 * slope * dt * dt
+        m3 = (~m1) & (~m2)
+        if m3.any():
+            out[m3] = self.Cg[-1] + self.g[-1] * (t[m3] - kN)
+        return out
+
+    def fwd(self, t):
+        t = np.asarray(t, dtype=float)
+        out = np.empty_like(t)
+        sK = self.s[-1]
+        m1 = t < sK
+        if m1.any():
+            j = np.clip(np.searchsorted(self.s, t[m1], side="right") - 1, 0, len(self.fs) - 1)
+            out[m1] = self.fs[j]
+        m2 = ~m1
+        if m2.any():
+            out[m2] = np.interp(t[m2], self.k, self.g)
+        return out
+
+
+@dataclass
+class FitResult:
+    curve: DiscountCurve
+    params: np.ndarray
+    used: np.ndarray  # tahminde kullanılan tahviller
+    y_model: np.ndarray  # tüm tahviller için model getirisi (yıllık bileşik)
+    err_bp: np.ndarray  # piyasa - model (bp), kotasyon yoksa NaN
+    rmse_bp: float  # ağırlıklı, kullanılanlar üzerinde
+    success: bool
+    # Belirsizlik (posterior) hesabı için: son çözümün Jacobian'ı, artıkları ve veri satırı sayısı
+    jac: np.ndarray | None = None
+    fun: np.ndarray | None = None
+    n_data: int = 0
+
+
+class PricingCurveFitter:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+
+    def layout(self, snap: Snapshot):
+        """Basamak sınırları ve düğümler (takas tarihine göre yıl)."""
+        settle = snap.settle
+        ppk = [(d - settle).days / 365.0 for d in self.cfg.ppk_effective()]
+        ppk = sorted(p for p in ppk if p > 0)
+        bounds = np.array([0.0] + ppk)
+        sK = bounds[-1]
+        max_t = max((t[-1] for t, _ in snap.block.per_bond), default=10.0)
+        knots = [sK] + [k for k in self.cfg.knot_tenors if k > sK + self.cfg.min_knot_gap_after_steps]
+        if knots[-1] < max_t - 0.5:
+            knots.append(float(np.ceil(max_t)))
+        return bounds, np.array(knots)
+
+    @staticmethod
+    def _n_free_steps(K: int, anchor) -> int:
+        return max(K - 1, 0) if anchor is not None else K
+
+    def _unpack(self, x, bounds, knots, anchor):
+        K = len(bounds) - 1
+        nf = self._n_free_steps(K, anchor)
+        g = x[nf:]
+        if K == 0:  # gelecekte PPK yok: çok kısa tek bir başlangıç segmenti
+            f0 = anchor if anchor is not None else g[0]
+            return PricingCurve(np.array([0.0, 1e-9]), np.array([f0]), knots, g)
+        fs = np.concatenate([[anchor], x[:nf]]) if anchor is not None else x[:nf]
+        return PricingCurve(bounds, fs, knots, g)
+
+    def fit(self, snap: Snapshot, init: np.ndarray | None = None, exclude: np.ndarray | None = None,
+            use_benchmark_mult: bool = True) -> FitResult:
+        cfg = self.cfg
+        bounds, knots = self.layout(snap)
+        K = len(bounds) - 1
+        anchor = snap.anchor_cont
+        n_par = self._n_free_steps(K, anchor) + len(knots)
+
+        used = snap.has_quote.copy()
+        if exclude is not None:
+            used &= ~exclude
+        w = snap.weight * np.where(use_benchmark_mult & snap.benchmark, cfg.benchmark_mult, 1.0)
+
+        if init is not None and len(init) == n_par + 1:  # bir PPK tarihi geride kaldı
+            init = np.asarray(init)[1:]
+        if init is not None and len(init) == n_par - 1:  # yeni düğüm eklendi
+            init = np.concatenate([init, init[-1:]])
+        if init is None or len(init) != n_par:
+            ok = np.isfinite(snap.y_mid)
+            y_cont = np.log1p(np.nanmedian(snap.y_mid[ok])) if ok.any() else 0.3
+            init = np.full(n_par, y_cont)
+            if anchor is not None:
+                init[:] = 0.5 * (anchor + y_cont)
+
+        sq_step, sq_step2, sq_curv = np.sqrt(cfg.lam_step), np.sqrt(cfg.lam_step2), np.sqrt(cfg.lam_curv)
+        dk = np.diff(knots)
+        hub_all = np.ones(len(snap.bonds))
+        for it in range(4):  # Huber IRLS + aşırı uç baskıları ayıklama
+            idx = np.where(used)[0]
+            sub = snap.block.subset(used)
+            p_mkt = snap.dirty_mid[idx]
+            scale = 1e4 / (p_mkt * snap.dmod[idx])
+            ww = w[idx] / np.mean(w[idx])
+            sw = np.sqrt(ww * hub_all[idx])
+
+            def resid(x):
+                c = self._unpack(x, bounds, knots, anchor)
+                e = sw * (sub.price(c.df) - p_mkt) * scale
+                path = np.concatenate([c.fs, c.g[:1]])  # basamaklar + eğriye geçiş
+                pen = [sq_step * np.diff(path) * 1e4]
+                if len(path) >= 3:
+                    pen.append(sq_step2 * np.diff(path, 2) * 1e4)
+                if len(knots) >= 3:
+                    sl = np.diff(c.g) / dk
+                    pen.append(sq_curv * np.diff(sl) * 1e4)
+                return np.concatenate([e] + pen)
+
+            sol = least_squares(resid, init, method="trf", loss="linear",
+                                bounds=(-0.5, 3.0), x_scale=0.05, max_nfev=2000)
+            init = sol.x
+            curve = self._unpack(sol.x, bounds, knots, anchor)
+            p_all = snap.block.price(curve.df)
+            y_model = model_yields(snap.block, p_all, snap.y_mid)
+            err = (snap.y_mid - y_model) * 1e4
+            e_used = err[used]
+            mad = 1.4826 * np.median(np.abs(e_used - np.median(e_used))) if len(e_used) > 3 else np.inf
+            thr = max(cfg.hard_outlier_bp, cfg.hard_outlier_mad_k * mad)
+            drop = used & (np.abs(np.nan_to_num(err)) > thr) & ~snap.benchmark
+            new_hub = np.where(np.isfinite(err), np.minimum(1.0, cfg.robust_scale_bp / np.maximum(np.abs(err), 1e-9)), 1.0)
+            if it == 3 or (not drop.any() and np.allclose(new_hub[used], hub_all[used], atol=0.05)):
+                break
+            used = used & ~drop
+            hub_all = new_hub
+
+        ww_all = w[used] / np.mean(w[used])
+        rmse = float(np.sqrt(np.sum(ww_all * err[used] ** 2) / np.sum(ww_all)))
+        return FitResult(curve=curve, params=sol.x, used=used, y_model=y_model, err_bp=err, rmse_bp=rmse,
+                         success=bool(sol.success), jac=sol.jac, fun=sol.fun, n_data=len(idx))
+
+
+# ====================================================================== katman 2
+class SvenssonCurve(DiscountCurve):
+    def __init__(self, b0, b1, b2, b3, tau1, tau2):
+        self.b = np.array([b0, b1, b2, b3], dtype=float)
+        self.tau1, self.tau2 = float(tau1), float(tau2)
+
+    @staticmethod
+    def _loads(t, tau):
+        x = np.maximum(t, 1e-8) / tau
+        l1 = -np.expm1(-x) / x
+        return l1, l1 - np.exp(-x)
+
+    def zero_cont(self, t):
+        t = np.asarray(t, dtype=float)
+        a1, a2 = self._loads(t, self.tau1)
+        _, a3 = self._loads(t, self.tau2)
+        return self.b[0] + self.b[1] * a1 + self.b[2] * a2 + self.b[3] * a3
+
+    def cum(self, t):
+        t = np.asarray(t, dtype=float)
+        return self.zero_cont(t) * t
+
+    def fwd(self, t):
+        t = np.asarray(t, dtype=float)
+        x1, x2 = t / self.tau1, t / self.tau2
+        return (self.b[0] + self.b[1] * np.exp(-x1) + self.b[2] * x1 * np.exp(-x1)
+                + self.b[3] * x2 * np.exp(-x2))
+
+
+class SvenssonFitter:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+
+    def fit(self, snap: Snapshot, init: np.ndarray | None = None, exclude: np.ndarray | None = None) -> FitResult:
+        cfg = self.cfg
+        used = snap.has_quote.copy()
+        if exclude is not None:
+            used &= ~exclude
+        idx = np.where(used)[0]
+        sub = snap.block.subset(used)
+        p_mkt = snap.dirty_mid[idx]
+        scale = 1e4 / (p_mkt * snap.dmod[idx])
+        w = snap.weight * np.where(cfg.sv_use_benchmark_mult & snap.benchmark, cfg.benchmark_mult, 1.0)
+        ww = w[idx] / np.mean(w[idx])
+        sw = np.sqrt(ww)
+
+        fix = cfg.sv_fix_tau
+        if init is None:
+            mat = np.array([t[-1] for t, _ in snap.block.per_bond])[idx]
+            yc = np.log1p(snap.y_mid[idx])
+            order = np.argsort(mat)
+            long_y = np.mean(yc[order[-3:]])
+            short_y = np.mean(yc[order[:3]])
+            init = np.array([long_y, short_y - long_y, 0.0, 0.0] + ([] if fix else [cfg.sv_tau1, cfg.sv_tau2]))
+        elif fix:
+            init = np.asarray(init)[:4]
+
+        def make(x):
+            if fix:
+                return SvenssonCurve(*x[:4], cfg.sv_tau1, cfg.sv_tau2)
+            return SvenssonCurve(*x)
+
+        lo = [0.0, -2.0, -3.0, -3.0] + ([] if fix else [0.05, 0.5])
+        hi = [2.0, 2.0, 3.0, 3.0] + ([] if fix else [5.0, 20.0])
+        init = np.clip(init, np.array(lo) + 1e-9, np.array(hi) - 1e-9)
+        hub = np.ones(len(idx))
+        for _ in range(3):  # Huber IRLS
+            sw_h = sw * np.sqrt(hub)
+
+            def resid_h(x):
+                c = make(x)
+                return sw_h * (sub.price(c.df) - p_mkt) * scale
+
+            sol = least_squares(resid_h, init, method="trf", loss="linear", bounds=(lo, hi), x_scale=0.05,
+                                max_nfev=2000)
+            init = sol.x
+            curve = make(sol.x)
+            p_all = snap.block.price(curve.df)
+            y_model = model_yields(snap.block, p_all, snap.y_mid)
+            err = (snap.y_mid - y_model) * 1e4
+            new_hub = np.minimum(1.0, cfg.robust_scale_bp / np.maximum(np.abs(np.nan_to_num(err[idx])), 1e-9))
+            if np.allclose(new_hub, hub, atol=0.05):
+                break
+            hub = new_hub
+        rmse = float(np.sqrt(np.sum(ww * err[idx] ** 2) / np.sum(ww)))
+        return FitResult(curve=curve, params=sol.x, used=used, y_model=y_model, err_bp=err, rmse_bp=rmse,
+                         success=bool(sol.success))

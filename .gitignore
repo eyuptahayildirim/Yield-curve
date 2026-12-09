@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Bloomberg'den çekilen veri ve üretilen raporlar (veri lisansı — depoya koymayın)
+data/
+output/
+
+# Sentetik deneme çıktıları (demo_synthetic.py ile yeniden üretilir)
+data_synthetic/
+output_synthetic/
+
+# Yerel ayar kopyaları / gizli bilgiler
+.env
+*.local.py
