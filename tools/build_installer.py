@@ -209,7 +209,8 @@ def main() -> int:
     say("\nSıradaki adımlar:")
     say("  1) universe.csv  -> her satıra bir DİBS ISIN'i")
     say("  2) settings.py   -> pricing_source (ALLQ'dan), anchor_ticker (TLREF), valör")
-    say("  3) Çalıştırma    -> Windows'ta 3_Bloomberg_Gun_Sonu.bat (ya da: python run_bloomberg.py)")
+    say("  3) Kontrol       -> 5_Kontrol.bat (ya da: python kontrol.py) — bağlantı ve veri doğru mu")
+    say("  4) Çalıştırma    -> 3_Bloomberg_Gun_Sonu.bat (ya da: python run_bloomberg.py)")
     say("  Ayrıntılar README.md dosyasında.")
     if not a.acma:
         open_folder(target)

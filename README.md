@@ -44,6 +44,7 @@ dosyasını `python tools/build_installer.py` ile yeniden üretin (`kurulum/dibs
 | `2_Deneme_Sentetik.bat` | Sentetik veriyle denemeyi çalıştırır, sonuç klasörünü açar |
 | `3_Bloomberg_Gun_Sonu.bat` | Bloomberg gün sonu verisiyle eğriyi kurar, `output/` klasörünü açar |
 | `4_Bloomberg_Canli.bat` | Bugünün satırını anlık kotasyonlarla kurar |
+| `5_Kontrol.bat` | Kurulumu ve Bloomberg verisini kontrol eder (aşağıya bakın) |
 
 **Elle:**
 
@@ -96,6 +97,38 @@ date,isin,type,amount_mn,yield_pct,note
 
 **`ppk_scenarios.csv` — desk'in PPK görüşü (isteğe bağlı).** Her toplantı için olası kararlar ve
 olasılıkları. Dosya boşsa bir sonraki toplantı için sürpriz ızgarası (−200…+100 bp) kullanılır.
+
+## Çalışıyor mu, veri doğru mu? (kontrol)
+
+```bash
+python kontrol.py              # Bloomberg'e bağlanıp kontrol eder (Windows: 5_Kontrol.bat)
+python kontrol.py --csv data   # daha önce çekilmiş veriyi Bloomberg'siz kontrol eder
+```
+
+Sonuç ekrana yazılır ve `output/kontrol_<tarih>.xlsx` dosyasına kaydedilir. Her satır
+OK, UYARI ya da HATA olarak işaretlenir. Kontrol edilenler:
+
+1. Python, paketler ve Bloomberg API kurulu mu.
+2. Bloomberg'e bağlanılıyor mu; `universe.csv`'deki her ISIN tanınıyor mu.
+3. Her seride tür, kupon, vade, alış/satış/son fiyat; bozuk (alış > satış), olağandışı ya da
+   bayat fiyatlar.
+4. Modelin hesabı Bloomberg'in hesabıyla, aynı valörde karşılaştırılır:
+   - **İşlemiş faiz** tutmuyorsa kupon takvimi ya da valör yanlıştır.
+   - **Getiri** farkı bütün serilerde aynıysa bu yalnızca bileşik/basit getiri farkıdır ve sorun
+     değildir. Tek bir seride farklıysa o serinin fiyatı ya da kuponu yanlıştır.
+   - **Valör** Bloomberg'den farklıysa araç doğru `settle_lag_days` değerini söyler.
+5. Çıpa (TLREF) tickerı veri döndürüyor mu.
+6. Son 30 günde her serinin kaç gün iki yönlü kotasyonu var.
+7. Bugünkü verilerle eğri kurulur ve eğriden 50 bp'den fazla sapan seriler listelenir. Bu çoğu
+   zaman yanlış fiyat kaynağı, bayat fiyat ya da yanlış ISIN demektir.
+
+**Elle çapraz kontrol** (ilk kurulumda 2–3 seri için önerilir): Terminal'de seriyi açın
+(`<ISIN> Govt <GO>`). `ALLQ` ekranındaki alış/satışı rapordaki `RichCheap` sayfasıyla, `DES`
+ekranındaki kupon ve vadeyi kontrol raporuyla, `YAS` ekranındaki getiriyi raporla karşılaştırın.
+
+**Günlük raporda bakılacaklar:** `Özet` sayfasındaki fiyatlama eğrisi hatası (RMSE) birkaç bp
+olmalı; 15 bp'yi aşıyorsa veriye bakın. `BT_Kalibrasyon` sayfasındaki kapsama oranları nominale
+yakın olmalı. `PPK_ima` sayfasındaki ima edilen kararlar piyasa beklentileriyle uyumlu olmalı.
 
 ## Bloomberg'siz deneme
 
