@@ -15,3 +15,6 @@ output_synthetic/
 # Yerel ayar kopyaları / gizli bilgiler
 .env
 *.local.py
+
+# Üretilen tek dosyalık kurulum (python tools/build_installer.py)
+dist/

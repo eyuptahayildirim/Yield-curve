@@ -1,0 +1,243 @@
+"""Depodaki proje dosyalarından tek dosyalık kurulum betiği üretir.
+
+    python tools/build_installer.py            ->  dist/dibs_kurulum.py
+
+Üretilen dosya düz metindir: her proje dosyası satır satır, okunabilir Python
+string'leri olarak içine gömülür (sıkıştırma ya da base64 yok).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "dist" / "dibs_kurulum.py"
+
+EXCLUDE_DIRS = {".git", "data", "output", "data_synthetic", "output_synthetic", "dist", "__pycache__", ".venv",
+                "venv"}
+EXCLUDE_SUFFIX = {".pyc"}
+
+
+def project_files() -> list[Path]:
+    """git'in takip ettiği + henüz eklenmemiş (ama yok sayılmayan) dosyalar."""
+    try:
+        out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=ROOT,
+                             capture_output=True, text=True, check=True).stdout.split("\n")
+        files = [ROOT / p for p in out if p]
+    except Exception:
+        files = [p for p in ROOT.rglob("*") if p.is_file()]
+    keep = []
+    for p in files:
+        rel = p.relative_to(ROOT)
+        if any(part in EXCLUDE_DIRS for part in rel.parts) or p.suffix in EXCLUDE_SUFFIX or not p.is_file():
+            continue
+        keep.append(p)
+    return sorted(keep, key=lambda p: str(p.relative_to(ROOT)))
+
+
+def embed(path: Path) -> str:
+    data = path.read_bytes().decode("utf-8")
+    lines = data.splitlines(keepends=True)
+    rel = path.relative_to(ROOT).as_posix()
+    body = "\n".join(f"    {line!r}" for line in lines) if lines else "    ''"
+    return f"FILES[{rel!r}] = (\n{body}\n)\n"
+
+
+TEMPLATE = r'''#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""DİBS getiri eğrisi — TEK DOSYALIK KURULUM  (sürüm __VERSION__, üretim __BUILT__)
+
+Çalıştırma
+    python dibs_kurulum.py              sorular sorarak kurar
+    python dibs_kurulum.py --evet       soru sormadan, varsayılanlarla kurar
+Seçenekler
+    --hedef KLASÖR    kurulum klasörü (varsayılan: bu dosyanın yanında "Yield-curve")
+    --paket-yok       Python paketlerini kurma
+    --blpapi-yok      Bloomberg API'yi (blpapi) kurma
+    --demo            kurulumdan sonra sentetik denemeyi çalıştır
+    --acma            bitince klasörü dosya gezgininde açma
+
+Ne yapar
+    1) Hedef klasörü ve içindeki dibs_curve/, data/, output/, tools/ klasörlerini oluşturur.
+    2) Proje dosyalarını yazar. Sizin düzenlediğiniz settings.py, universe.csv, events.csv ve
+       ppk_scenarios.csv zaten varsa ÜZERİNE YAZMAZ; yeni sürümü yanına *.yeni olarak koyar.
+    3) İsterseniz Python paketlerini ve Bloomberg API'yi pip ile kurar.
+    4) İsterseniz sentetik (gerçek olmayan) veriyle denemeyi çalıştırır.
+    5) Klasörü dosya gezgininde açar.
+
+Bu dosya düz metindir. İçindeki bütün proje dosyaları aşağıda satır satır okunabilir.
+İnternete yalnızca pip ile paket kurarken çıkar.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+VERSION = "__VERSION__"
+BUILT = "__BUILT__"
+PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
+EMPTY_DIRS = ["data", "output"]
+BLPAPI_INDEX = "https://blpapi.bloomberg.com/repository/releases/python/simple/"
+
+FILES: dict[str, str] = {}
+
+# ============================================================================ proje dosyaları
+__FILES__
+# ============================================================================ kurulum
+
+
+def say(msg: str = "") -> None:
+    try:
+        print(msg, flush=True)
+    except UnicodeEncodeError:
+        print(msg.encode("ascii", "replace").decode("ascii"), flush=True)
+
+
+def ask(question: str, default: bool, auto: bool) -> bool:
+    if auto or not sys.stdin or not sys.stdin.isatty():
+        return default
+    hint = "[E/h]" if default else "[e/H]"
+    try:
+        ans = input(f"{question} {hint} ").strip().lower()
+    except EOFError:
+        return default
+    if not ans:
+        return default
+    return ans[0] in ("e", "y")
+
+
+def write_files(target: Path) -> tuple[int, list[str]]:
+    written, kept = 0, []
+    for rel, content in FILES.items():
+        path = target / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if rel in PRESERVE and path.exists():
+            old = path.read_text(encoding="utf-8", errors="replace")
+            if old != content:
+                with open(path.with_name(path.name + ".yeni"), "w", encoding="utf-8", newline="") as f:
+                    f.write(content)
+                kept.append(rel)
+            continue
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(content)
+        written += 1
+    for d in EMPTY_DIRS:
+        (target / d).mkdir(parents=True, exist_ok=True)
+    return written, kept
+
+
+def pip_install(args: list[str], cwd: Path) -> bool:
+    cmd = [sys.executable, "-m", "pip", "install", *args]
+    say("  > " + " ".join(cmd))
+    try:
+        return subprocess.call(cmd, cwd=str(cwd)) == 0
+    except Exception as e:  # pip yoksa vb.
+        say(f"  pip çalıştırılamadı: {e}")
+        return False
+
+
+def open_folder(path: Path) -> None:
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def main() -> int:
+    if sys.version_info < (3, 10):
+        say(f"Python 3.10 veya üstü gerekiyor; bu Python {sys.version.split()[0]}.")
+        return 1
+    ap = argparse.ArgumentParser(description="DİBS getiri eğrisi — tek dosyalık kurulum")
+    ap.add_argument("--hedef", default=None, help="kurulum klasörü")
+    ap.add_argument("--evet", action="store_true", help="soru sormadan varsayılanlarla kur")
+    ap.add_argument("--paket-yok", action="store_true", help="Python paketlerini kurma")
+    ap.add_argument("--blpapi-yok", action="store_true", help="Bloomberg API'yi kurma")
+    ap.add_argument("--demo", action="store_true", help="sentetik denemeyi çalıştır")
+    ap.add_argument("--acma", action="store_true", help="bitince klasörü açma")
+    a = ap.parse_args()
+
+    say("=" * 64)
+    say(f" DİBS getiri eğrisi — kurulum (sürüm {VERSION}, {BUILT})")
+    say("=" * 64)
+    default_target = Path(__file__).resolve().parent / "Yield-curve"
+    target = Path(a.hedef).expanduser() if a.hedef else default_target
+    if not a.hedef and not a.evet and sys.stdin and sys.stdin.isatty():
+        try:
+            ans = input(f"Kurulum klasörü [{default_target}]: ").strip().strip('"')
+        except EOFError:
+            ans = ""
+        if ans:
+            target = Path(ans).expanduser()
+    target = target.resolve()
+    update = target.exists() and any(target.iterdir())
+    say(f"\nKlasör: {target}" + ("  (var olan kurulum güncellenecek)" if update else ""))
+
+    written, kept = write_files(target)
+    say(f"  {written} dosya yazıldı; data/ ve output/ klasörleri hazır.")
+    for rel in kept:
+        say(f"  {rel} sizin sürümünüz korundu; yeni şablon {rel}.yeni olarak kondu.")
+
+    pk_ok = None
+    if not a.paket_yok and ask("\nPython paketleri (numpy, scipy, pandas, matplotlib, openpyxl) kurulsun mu?",
+                               True, a.evet):
+        pk_ok = pip_install(["-r", "requirements.txt"], target)
+        say("  Paketler kuruldu." if pk_ok else "  Paket kurulumu başarısız — şirket proxy ayarlarını kontrol edin.")
+    if not a.blpapi_yok and ask("Bloomberg API (blpapi) kurulsun mu? (Terminal'in olduğu bilgisayarda gerekli)",
+                                True, a.evet):
+        ok = pip_install([f"--index-url={BLPAPI_INDEX}", "blpapi"], target)
+        say("  blpapi kuruldu." if ok else "  blpapi kurulamadı — daha sonra 1_Paketleri_Kur.bat ile deneyin.")
+    if a.demo or ask("Sentetik veriyle deneme çalıştırılsın mı? (yaklaşık 1 dakika)", False, a.evet):
+        say("  Deneme çalışıyor ...")
+        rc = subprocess.call([sys.executable, "demo_synthetic.py"], cwd=str(target))
+        say("  Deneme bitti: output_synthetic/ klasörüne bakın." if rc == 0 else "  Deneme hata verdi (yukarıya bakın).")
+
+    say("\nSıradaki adımlar:")
+    say("  1) universe.csv  -> her satıra bir DİBS ISIN'i")
+    say("  2) settings.py   -> pricing_source (ALLQ'dan), anchor_ticker (TLREF), valör")
+    say("  3) Çalıştırma    -> Windows'ta 3_Bloomberg_Gun_Sonu.bat (ya da: python run_bloomberg.py)")
+    say("  Ayrıntılar README.md dosyasında.")
+    if not a.acma:
+        open_folder(target)
+    if not a.evet and sys.stdin and sys.stdin.isatty() and sys.platform.startswith("win"):
+        try:
+            input("\nKapatmak için Enter'a basın...")
+        except EOFError:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+
+def main():
+    sys.path.insert(0, str(ROOT))
+    try:
+        from dibs_curve import __version__ as version
+    except Exception:
+        version = "?"
+    files = project_files()
+    body = "\n".join(embed(p) for p in files)
+    built = dt.date.today().isoformat()
+    # önce sürüm/tarih, en son dosyalar: gömülen dosyalardaki yer tutucular bozulmasın
+    text = TEMPLATE.replace("__VERSION__", version).replace("__BUILT__", built).replace("__FILES__", body, 1)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(text, encoding="utf-8", newline="\n")
+    print(f"{OUT}  ({len(files)} dosya, {OUT.stat().st_size / 1024:.0f} KB)")
+    for p in files:
+        print("  ", p.relative_to(ROOT).as_posix())
+
+
+if __name__ == "__main__":
+    main()

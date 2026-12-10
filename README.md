@@ -20,6 +20,30 @@ maliyet sonrası getirisi ve belirsizlik bantlarının gerçekte tutup tutmadı�
 
 ## Kurulum
 
+**Tek dosyayla (önerilen):** `dibs_kurulum.py` dosyasını istediğiniz klasöre koyup çalıştırın:
+
+```bash
+python dibs_kurulum.py
+```
+
+Kurulum dosyası yanına `Yield-curve` klasörünü açar; içine kodu, `data/` ve `output/`
+klasörlerini ve Windows kısayollarını yazar. Paketleri ve Bloomberg API'yi kurmayı, sentetik
+denemeyi çalıştırmayı sorar, bitince klasörü açar. Sonradan yeni sürümü aynı yere kurarsanız
+düzenlediğiniz `settings.py`, `universe.csv`, `events.csv` ve `ppk_scenarios.csv` korunur;
+yeni şablonlar yanlarına `.yeni` uzantısıyla konur. Kurulum dosyası
+`python tools/build_installer.py` ile yeniden üretilir (`dist/dibs_kurulum.py`).
+
+**Windows kısayolları** (klasörde çift tıklayın):
+
+| Dosya | Ne yapar |
+|---|---|
+| `1_Paketleri_Kur.bat` | Python paketlerini ve Bloomberg API'yi kurar |
+| `2_Deneme_Sentetik.bat` | Sentetik veriyle denemeyi çalıştırır, sonuç klasörünü açar |
+| `3_Bloomberg_Gun_Sonu.bat` | Bloomberg gün sonu verisiyle eğriyi kurar, `output/` klasörünü açar |
+| `4_Bloomberg_Canli.bat` | Bugünün satırını anlık kotasyonlarla kurar |
+
+**Elle:**
+
 ```bash
 pip install -r requirements.txt
 # Bloomberg API (sadece Terminal'in açık olduğu makinede gerekir):
