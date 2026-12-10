@@ -1,6 +1,6 @@
 """Depodaki proje dosyalarından tek dosyalık kurulum betiği üretir.
 
-    python tools/build_installer.py            ->  dist/dibs_kurulum.py
+    python tools/build_installer.py            ->  kurulum/dibs_kurulum.py
 
 Üretilen dosya düz metindir: her proje dosyası satır satır, okunabilir Python
 string'leri olarak içine gömülür (sıkıştırma ya da base64 yok).
@@ -13,10 +13,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "dist" / "dibs_kurulum.py"
+OUT = ROOT / "kurulum" / "dibs_kurulum.py"
 
-EXCLUDE_DIRS = {".git", "data", "output", "data_synthetic", "output_synthetic", "dist", "__pycache__", ".venv",
-                "venv"}
+# kurulum/ dışarıda: kurulum dosyası kendi içine gömülmesin
+EXCLUDE_DIRS = {".git", "data", "output", "data_synthetic", "output_synthetic", "dist", "kurulum", "__pycache__",
+                ".venv", "venv"}
 EXCLUDE_SUFFIX = {".pyc"}
 
 

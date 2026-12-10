@@ -20,7 +20,8 @@ maliyet sonrası getirisi ve belirsizlik bantlarının gerçekte tutup tutmadı�
 
 ## Kurulum
 
-**Tek dosyayla (önerilen):** `dibs_kurulum.py` dosyasını istediğiniz klasöre koyup çalıştırın:
+**Tek dosyayla (önerilen):** Depodaki `kurulum/dibs_kurulum.py` dosyasını indirip istediğiniz
+klasöre koyun ve çalıştırın:
 
 ```bash
 python dibs_kurulum.py
@@ -30,8 +31,8 @@ Kurulum dosyası yanına `Yield-curve` klasörünü açar; içine kodu, `data/` 
 klasörlerini ve Windows kısayollarını yazar. Paketleri ve Bloomberg API'yi kurmayı, sentetik
 denemeyi çalıştırmayı sorar, bitince klasörü açar. Sonradan yeni sürümü aynı yere kurarsanız
 düzenlediğiniz `settings.py`, `universe.csv`, `events.csv` ve `ppk_scenarios.csv` korunur;
-yeni şablonlar yanlarına `.yeni` uzantısıyla konur. Kurulum dosyası
-`python tools/build_installer.py` ile yeniden üretilir (`dist/dibs_kurulum.py`).
+yeni şablonlar yanlarına `.yeni` uzantısıyla konur. Kodda değişiklik yaptıktan sonra kurulum
+dosyasını `python tools/build_installer.py` ile yeniden üretin (`kurulum/dibs_kurulum.py`).
 
 **Windows kısayolları** (klasörde çift tıklayın):
 

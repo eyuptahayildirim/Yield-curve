@@ -16,5 +16,6 @@ output_synthetic/
 .env
 *.local.py
 
-# Üretilen tek dosyalık kurulum (python tools/build_installer.py)
+# Kurulum dosyası depo içinden çalıştırılırsa açacağı klasör
+kurulum/Yield-curve/
 dist/
