@@ -75,8 +75,9 @@ def run_history(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame
         q_dates = q.loc[q["date"] >= pd.Timestamp(start), "date"]
     else:
         q_dates = q["date"]
-    dates = sorted(d for d in q_dates.unique() if end is None or d <= pd.Timestamp(end))
-    by_date = {d: g for d, g in q.groupby("date")}
+    # pd.Timestamp'e çevir: eski pandas (1.x) unique() sonucunu numpy.datetime64 olarak döndürür
+    dates = sorted(pd.Timestamp(d) for d in q_dates.unique() if end is None or pd.Timestamp(d) <= pd.Timestamp(end))
+    by_date = {pd.Timestamp(d): g for d, g in q.groupby("date")}
 
     vol = q.pivot_table(index="date", columns="isin", values="volume", aggfunc="last").sort_index()
     vol_roll = vol.fillna(0).rolling(cfg.benchmark_lookback_days, min_periods=1).mean()

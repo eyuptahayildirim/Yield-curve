@@ -76,7 +76,7 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
             scenarios: pd.DataFrame | None = None) -> tuple[History, dict]:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    dates = np.sort(quotes["date"].unique())
+    dates = [pd.Timestamp(d) for d in np.sort(quotes["date"].unique())]
     start = dates[max(0, len(dates) - lookback_days)]
     print(f"Eğriler tahmin ediliyor ({pd.Timestamp(start).date()} → {pd.Timestamp(dates[-1]).date()}) ...")
     hist = run_history(static, quotes, anchor, cfg, start=start, events=events)

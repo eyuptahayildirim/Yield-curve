@@ -77,6 +77,21 @@ def check_environment(rep: Report, need_blpapi: bool) -> bool:
         except Exception as e:
             rep.add("HATA", f"paket {mod}", f"yüklenemedi ({e}). 1_Paketleri_Kur.bat ile kurun.")
             ok = False
+    # Anaconda: daha önce pip bu paketleri yükseltmiş mi? (aynı Anaconda'yı kullanan başka kodları bozabilir)
+    try:
+        from dibs_curve.ortam import conda_prefix, geri_alma_komutu, pip_ile_degisenler
+
+        changed = pip_ile_degisenler()
+        if changed:
+            desc = ", ".join(f"{d} {c} -> {h}" for d, c, h in changed)
+            rep.add("UYARI", "Anaconda paketleri",
+                    f"Anaconda'nın kendi sürümü pip ile değiştirilmiş: {desc}. Bu model yine çalışır; ama aynı "
+                    f"Anaconda'yı kullanan diğer programlarınız etkilenebilir. Sorun yaşarsanız eski sürümlere "
+                    f"dönmek için: {geri_alma_komutu(changed)}")
+        elif conda_prefix() is not None:
+            rep.add("OK", "Anaconda paketleri", "Anaconda'nın kendi sürümleri yerinde (pip ile değiştirilmemiş)")
+    except Exception:
+        pass
     if need_blpapi:
         try:
             m = importlib.import_module("blpapi")

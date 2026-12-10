@@ -20,27 +20,36 @@ maliyet sonrası getirisi ve belirsizlik bantlarının gerçekte tutup tutmadı�
 
 ## Kurulum
 
-Gereksinim: **Python 3.9 veya üstü** (Python 3.9.12 ile uçtan uca test edildi).
+Gereksinim: **Python 3.9 veya üstü**. Anaconda 2022.05 (Python 3.9.12) ile gelen paket
+sürümleriyle uçtan uca test edildi; o Anaconda'da ek paket kurmak gerekmez.
 
-**Tek dosyayla (önerilen):** Depodaki `kurulum/dibs_kurulum.py` dosyasını indirip istediğiniz
-klasöre koyun ve çalıştırın:
+**Tek dosyayla (önerilen):** Depodaki `kurulum/` klasöründen iki dosyayı indirip aynı klasöre koyun:
+`dibs_kurulum.py` ve `Kurulumu_Baslat.bat`. Sonra **`Kurulumu_Baslat.bat`** dosyasına çift tıklayın.
+Bu dosya Anaconda'yı kendisi bulur, `conda activate` yapar ve kurulumu Anaconda'nın
+`python.exe`'siyle çalıştırır. Elle çalıştırmak isterseniz:
 
-```bash
-python dibs_kurulum.py
+```bat
+call C:\Users\KULLANICI\Anaconda3\Library\bin\conda activate
+"C:\Users\KULLANICI\Anaconda3\python.exe" dibs_kurulum.py
 ```
 
 Kurulum dosyası yanına `Yield-curve` klasörünü açar; içine kodu, `data/` ve `output/`
-klasörlerini ve Windows kısayollarını yazar. Paketleri ve Bloomberg API'yi kurmayı, sentetik
-denemeyi çalıştırmayı sorar, bitince klasörü açar. Sonradan yeni sürümü aynı yere kurarsanız
-düzenlediğiniz `settings.py`, `universe.csv`, `events.csv` ve `ppk_scenarios.csv` korunur;
-yeni şablonlar yanlarına `.yeni` uzantısıyla konur. Kodda değişiklik yaptıktan sonra kurulum
-dosyasını `python tools/build_installer.py` ile yeniden üretin (`kurulum/dibs_kurulum.py`).
+klasörlerini ve Windows kısayollarını yazar. Python paketlerinden **yalnızca eksik ya da çok eski
+olanları** kurar; Anaconda'da zaten kurulu paketlere dokunmaz. Daha önce bir kurulum Anaconda
+paketlerini pip ile yükselttiyse bunu söyler ve eski sürümlere dönme komutunu verir (aynı uyarı
+`5_Kontrol.bat` çıktısında da var). Bitince klasörü açar. Sonradan yeni sürümü aynı yere
+kurarsanız düzenlediğiniz `settings.py`, `universe.csv`, `events.csv` ve `ppk_scenarios.csv`
+korunur; yeni şablonlar yanlarına `.yeni` uzantısıyla konur. Kodda değişiklik yaptıktan sonra
+kurulum dosyalarını `python tools/build_installer.py` ile yeniden üretin.
 
-**Windows kısayolları** (klasörde çift tıklayın):
+**Windows kısayolları** (klasörde çift tıklayın). Hepsi önce `_ortam.bat`'ı çağırır: o da
+Anaconda'yı `conda activate` ile açar ve programı `python.exe`'nin tam yoluyla çalıştırır.
+Kurulum, kendisini çalıştıran `python.exe`'nin yolunu `_ortam.bat` içindeki `PY_FIXED`
+satırına yazar. Başka bir Python kullanmak isterseniz o satırı Not Defteri ile değiştirin.
 
 | Dosya | Ne yapar |
 |---|---|
-| `1_Paketleri_Kur.bat` | Python paketlerini ve Bloomberg API'yi kurar |
+| `1_Paketleri_Kur.bat` | Eksik Python paketlerini ve Bloomberg API'yi kurar (kurulu olanları yükseltmez) |
 | `2_Deneme_Sentetik.bat` | Sentetik veriyle denemeyi çalıştırır, sonuç klasörünü açar |
 | `3_Bloomberg_Gun_Sonu.bat` | Bloomberg gün sonu verisiyle eğriyi kurar, `output/` klasörünü açar |
 | `4_Bloomberg_Canli.bat` | Bugünün satırını anlık kotasyonlarla kurar |

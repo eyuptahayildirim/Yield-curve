@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""DİBS getiri eğrisi — TEK DOSYALIK KURULUM  (sürüm 0.2.2, üretim 2026-12-10)
+"""DİBS getiri eğrisi — TEK DOSYALIK KURULUM  (sürüm 0.2.3, üretim 2026-12-10)
 
 Çalıştırma
+    Windows + Anaconda: yanındaki Kurulumu_Baslat.bat dosyasına çift tıklayın (Anaconda'yı
+    kendisi bulur, "conda activate" yapar ve bu dosyayı Anaconda'nın python.exe'siyle çalıştırır).
+    Elle:  "C:\\Users\\...\\Anaconda3\\python.exe" dibs_kurulum.py
     python dibs_kurulum.py              sorular sorarak kurar
     python dibs_kurulum.py --evet       soru sormadan, varsayılanlarla kurar
 Seçenekler
@@ -16,12 +19,13 @@ Ne yapar
     1) Hedef klasörü ve içindeki dibs_curve/, data/, output/, tools/ klasörlerini oluşturur.
     2) Proje dosyalarını yazar. Sizin düzenlediğiniz settings.py, universe.csv, events.csv ve
        ppk_scenarios.csv zaten varsa ÜZERİNE YAZMAZ; yeni sürümü yanına *.yeni olarak koyar.
-    3) İsterseniz Python paketlerini ve Bloomberg API'yi pip ile kurar.
-    4) İsterseniz sentetik (gerçek olmayan) veriyle denemeyi çalıştırır.
-    5) Klasörü dosya gezgininde açar.
+    3) Python paketlerinden yalnızca EKSİK ya da ÇOK ESKİ olanları pip ile kurar; Anaconda'da
+       zaten kurulu olan paketlere dokunmaz. Bloomberg API'yi (blpapi) kurulu değilse kurar.
+    4) .bat dosyalarının kullanacağı python.exe yolunu _ortam.bat dosyasına yazar.
+    5) İsterseniz sentetik (gerçek olmayan) veriyle denemeyi çalıştırır.
+    6) Klasörü dosya gezgininde açar.
 
-Gereksinim: Python 3.9 veya üstü (Python 3.9.12 ile test edildi). pip, kurulu Python
-sürümüne uyan paket sürümlerini kendisi seçer.
+Gereksinim: Python 3.9 veya üstü (Python 3.9.12 / Anaconda 2022.05 paket sürümleriyle test edildi).
 
 Bu dosya düz metindir. İçindeki bütün proje dosyaları aşağıda satır satır okunabilir.
 İnternete yalnızca pip ile paket kurarken çıkar.
@@ -29,12 +33,13 @@ Bu dosya düz metindir. İçindeki bütün proje dosyaları aşağıda satır sa
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 BUILT = "2026-12-10"
 PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
 EMPTY_DIRS = ["data", "output"]
@@ -43,6 +48,10 @@ BLPAPI_INDEX = "https://blpapi.bloomberg.com/repository/releases/python/simple/"
 FILES: dict[str, str] = {}
 
 # ============================================================================ proje dosyaları
+FILES['.gitattributes'] = (
+    '*.bat -text\n'
+)
+
 FILES['.gitignore'] = (
     '# Python\n'
     '__pycache__/\n'
@@ -70,54 +79,74 @@ FILES['.gitignore'] = (
 FILES['1_Paketleri_Kur.bat'] = (
     '@echo off\r\n'
     'cd /d "%~dp0"\r\n'
-    'where py >nul 2>nul && (set "PY=py -3") || (set "PY=python")\r\n'
-    'echo Python paketleri kuruluyor...\r\n'
-    '%PY% -m pip install -r requirements.txt\r\n'
+    'call "%~dp0_ortam.bat"\r\n'
+    'if errorlevel 1 goto :son\r\n'
+    'cd /d "%~dp0"\r\n'
+    'echo.\r\n'
+    "echo Eksik Python paketleri kuruluyor. Anaconda'da zaten kurulu olanlara dokunulmaz...\r\n"
+    '"%PY%" -m pip install -r requirements.txt\r\n'
     'echo.\r\n'
     'echo Bloomberg API (blpapi) kuruluyor...\r\n'
-    '%PY% -m pip install --index-url=https://blpapi.bloomberg.com/repository/releases/python/simple/ blpapi\r\n'
+    '"%PY%" -m pip install --index-url=https://blpapi.bloomberg.com/repository/releases/python/simple/ blpapi\r\n'
     'echo.\r\n'
     'echo Bitti. Hata varsa sirket proxy ayarlarini kontrol edin.\r\n'
+    ':son\r\n'
     'pause\r\n'
 )
 
 FILES['2_Deneme_Sentetik.bat'] = (
     '@echo off\r\n'
     'cd /d "%~dp0"\r\n'
-    'where py >nul 2>nul && (set "PY=py -3") || (set "PY=python")\r\n'
+    'call "%~dp0_ortam.bat"\r\n'
+    'if errorlevel 1 goto :son\r\n'
+    'cd /d "%~dp0"\r\n'
+    'echo.\r\n'
     'echo Sentetik (gercek olmayan) piyasa ile deneme calisiyor, yaklasik 1 dakika...\r\n'
-    '%PY% demo_synthetic.py\r\n'
+    '"%PY%" demo_synthetic.py\r\n'
     'start "" "%~dp0output_synthetic"\r\n'
+    ':son\r\n'
     'pause\r\n'
 )
 
 FILES['3_Bloomberg_Gun_Sonu.bat'] = (
     '@echo off\r\n'
     'cd /d "%~dp0"\r\n'
-    'where py >nul 2>nul && (set "PY=py -3") || (set "PY=python")\r\n'
+    'call "%~dp0_ortam.bat"\r\n'
+    'if errorlevel 1 goto :son\r\n'
+    'cd /d "%~dp0"\r\n'
+    'echo.\r\n'
     'echo Bloomberg verisiyle egri kuruluyor (gun sonu)...\r\n'
-    '%PY% run_bloomberg.py %*\r\n'
+    '"%PY%" run_bloomberg.py %*\r\n'
     'start "" "%~dp0output"\r\n'
+    ':son\r\n'
     'pause\r\n'
 )
 
 FILES['4_Bloomberg_Canli.bat'] = (
     '@echo off\r\n'
     'cd /d "%~dp0"\r\n'
-    'where py >nul 2>nul && (set "PY=py -3") || (set "PY=python")\r\n'
+    'call "%~dp0_ortam.bat"\r\n'
+    'if errorlevel 1 goto :son\r\n'
+    'cd /d "%~dp0"\r\n'
+    'echo.\r\n'
     'echo Bloomberg verisiyle egri kuruluyor (bugun anlik kotasyonlarla)...\r\n'
-    '%PY% run_bloomberg.py --live %*\r\n'
+    '"%PY%" run_bloomberg.py --live %*\r\n'
     'start "" "%~dp0output"\r\n'
+    ':son\r\n'
     'pause\r\n'
 )
 
 FILES['5_Kontrol.bat'] = (
     '@echo off\r\n'
     'cd /d "%~dp0"\r\n'
-    'where py >nul 2>nul && (set "PY=py -3") || (set "PY=python")\r\n'
+    'call "%~dp0_ortam.bat"\r\n'
+    'if errorlevel 1 goto :son\r\n'
+    'cd /d "%~dp0"\r\n'
+    'echo.\r\n'
     'echo Kurulum ve Bloomberg verisi kontrol ediliyor...\r\n'
-    '%PY% kontrol.py %*\r\n'
+    '"%PY%" kontrol.py %*\r\n'
     'start "" "%~dp0output"\r\n'
+    ':son\r\n'
     'pause\r\n'
 )
 
@@ -144,27 +173,36 @@ FILES['README.md'] = (
     '\n'
     '## Kurulum\n'
     '\n'
-    'Gereksinim: **Python 3.9 veya üstü** (Python 3.9.12 ile uçtan uca test edildi).\n'
+    'Gereksinim: **Python 3.9 veya üstü**. Anaconda 2022.05 (Python 3.9.12) ile gelen paket\n'
+    "sürümleriyle uçtan uca test edildi; o Anaconda'da ek paket kurmak gerekmez.\n"
     '\n'
-    '**Tek dosyayla (önerilen):** Depodaki `kurulum/dibs_kurulum.py` dosyasını indirip istediğiniz\n'
-    'klasöre koyun ve çalıştırın:\n'
+    '**Tek dosyayla (önerilen):** Depodaki `kurulum/` klasöründen iki dosyayı indirip aynı klasöre koyun:\n'
+    '`dibs_kurulum.py` ve `Kurulumu_Baslat.bat`. Sonra **`Kurulumu_Baslat.bat`** dosyasına çift tıklayın.\n'
+    "Bu dosya Anaconda'yı kendisi bulur, `conda activate` yapar ve kurulumu Anaconda'nın\n"
+    "`python.exe`'siyle çalıştırır. Elle çalıştırmak isterseniz:\n"
     '\n'
-    '```bash\n'
-    'python dibs_kurulum.py\n'
+    '```bat\n'
+    'call C:\\Users\\KULLANICI\\Anaconda3\\Library\\bin\\conda activate\n'
+    '"C:\\Users\\KULLANICI\\Anaconda3\\python.exe" dibs_kurulum.py\n'
     '```\n'
     '\n'
     'Kurulum dosyası yanına `Yield-curve` klasörünü açar; içine kodu, `data/` ve `output/`\n'
-    "klasörlerini ve Windows kısayollarını yazar. Paketleri ve Bloomberg API'yi kurmayı, sentetik\n"
-    'denemeyi çalıştırmayı sorar, bitince klasörü açar. Sonradan yeni sürümü aynı yere kurarsanız\n'
-    'düzenlediğiniz `settings.py`, `universe.csv`, `events.csv` ve `ppk_scenarios.csv` korunur;\n'
-    'yeni şablonlar yanlarına `.yeni` uzantısıyla konur. Kodda değişiklik yaptıktan sonra kurulum\n'
-    'dosyasını `python tools/build_installer.py` ile yeniden üretin (`kurulum/dibs_kurulum.py`).\n'
+    'klasörlerini ve Windows kısayollarını yazar. Python paketlerinden **yalnızca eksik ya da çok eski\n'
+    "olanları** kurar; Anaconda'da zaten kurulu paketlere dokunmaz. Daha önce bir kurulum Anaconda\n"
+    'paketlerini pip ile yükselttiyse bunu söyler ve eski sürümlere dönme komutunu verir (aynı uyarı\n'
+    '`5_Kontrol.bat` çıktısında da var). Bitince klasörü açar. Sonradan yeni sürümü aynı yere\n'
+    'kurarsanız düzenlediğiniz `settings.py`, `universe.csv`, `events.csv` ve `ppk_scenarios.csv`\n'
+    'korunur; yeni şablonlar yanlarına `.yeni` uzantısıyla konur. Kodda değişiklik yaptıktan sonra\n'
+    'kurulum dosyalarını `python tools/build_installer.py` ile yeniden üretin.\n'
     '\n'
-    '**Windows kısayolları** (klasörde çift tıklayın):\n'
+    "**Windows kısayolları** (klasörde çift tıklayın). Hepsi önce `_ortam.bat`'ı çağırır: o da\n"
+    "Anaconda'yı `conda activate` ile açar ve programı `python.exe`'nin tam yoluyla çalıştırır.\n"
+    "Kurulum, kendisini çalıştıran `python.exe`'nin yolunu `_ortam.bat` içindeki `PY_FIXED`\n"
+    'satırına yazar. Başka bir Python kullanmak isterseniz o satırı Not Defteri ile değiştirin.\n'
     '\n'
     '| Dosya | Ne yapar |\n'
     '|---|---|\n'
-    "| `1_Paketleri_Kur.bat` | Python paketlerini ve Bloomberg API'yi kurar |\n"
+    "| `1_Paketleri_Kur.bat` | Eksik Python paketlerini ve Bloomberg API'yi kurar (kurulu olanları yükseltmez) |\n"
     '| `2_Deneme_Sentetik.bat` | Sentetik veriyle denemeyi çalıştırır, sonuç klasörünü açar |\n'
     '| `3_Bloomberg_Gun_Sonu.bat` | Bloomberg gün sonu verisiyle eğriyi kurar, `output/` klasörünü açar |\n'
     '| `4_Bloomberg_Canli.bat` | Bugünün satırını anlık kotasyonlarla kurar |\n'
@@ -373,6 +411,124 @@ FILES['README.md'] = (
     '  ileriye dönük (out-of-sample) olarak test edin.\n'
 )
 
+FILES['_ortam.bat'] = (
+    '@echo off\r\n'
+    'rem ======================================================================\r\n'
+    'rem  DIBS egri - Python ortamini hazirlar. Diger .bat dosyalari bunu cagirir.\r\n'
+    'rem  Anaconda\'yi bulur, "conda activate" yapar ve PY degiskenine python.exe\'nin\r\n'
+    'rem  tam yolunu yazar. Yontem sizin app_eyup.bat dosyanizdakiyle aynidir:\r\n'
+    'rem      call C:\\Users\\...\\Anaconda3\\Library\\bin\\conda activate\r\n'
+    'rem      "C:\\Users\\...\\Anaconda3\\python.exe" program.py\r\n'
+    'rem\r\n'
+    'rem  Kurulum programi asagidaki PY_FIXED satirina, kurulumu calistiran\r\n'
+    "rem  python.exe'nin yolunu yazar. Baska bir Python kullanmak isterseniz bu\r\n"
+    'rem  satiri Not Defteri ile degistirin, ornek:\r\n'
+    'rem      set "PY_FIXED=C:\\Users\\KULLANICI\\Anaconda3\\python.exe"\r\n'
+    'rem  Bos birakilirsa Anaconda bilinen klasorlerde aranir.\r\n'
+    'rem ======================================================================\r\n'
+    'set "PY_FIXED="\r\n'
+    '\r\n'
+    'set "PY="\r\n'
+    'set "CONDA_ENV="\r\n'
+    'set "CONDA_ROOT="\r\n'
+    'set "ENV_ARG="\r\n'
+    '\r\n'
+    'rem --- 1) Kurulumun yazdigi ya da elle verilen yol\r\n'
+    'if not defined PY_FIXED goto :ara\r\n'
+    'if exist "%PY_FIXED%" set "PY=%PY_FIXED%"\r\n'
+    'if defined PY goto :klasor\r\n'
+    'echo UYARI: _ortam.bat icindeki PY_FIXED yolu bulunamadi: %PY_FIXED%\r\n'
+    'echo        Anaconda bilinen klasorlerde aranacak.\r\n'
+    '\r\n'
+    'rem --- 2) Bilinen Anaconda / Miniconda klasorleri\r\n'
+    ':ara\r\n'
+    'call :dene "%CONDA_PREFIX%"\r\n'
+    'if not defined PY call :dene "%USERPROFILE%\\Anaconda3"\r\n'
+    'if not defined PY call :dene "%USERPROFILE%\\Miniconda3"\r\n'
+    'if not defined PY call :dene "%LOCALAPPDATA%\\anaconda3"\r\n'
+    'if not defined PY call :dene "%LOCALAPPDATA%\\Continuum\\anaconda3"\r\n'
+    'if not defined PY call :dene "%ProgramData%\\Anaconda3"\r\n'
+    'if not defined PY call :dene "%ProgramData%\\Miniconda3"\r\n'
+    'if not defined PY call :dene "C:\\Anaconda3"\r\n'
+    'if not defined PY call :dene "C:\\Miniconda3"\r\n'
+    'if defined PY goto :klasor\r\n'
+    '\r\n'
+    'rem --- 3) PATH uzerindeki python (Microsoft Store kisayolu haric)\r\n'
+    'for /f "delims=" %%P in (\'where python 2^>nul ^| findstr /v /i "WindowsApps"\') do if not defined PY set "PY=%%P"\r\n'
+    'if not defined PY goto :yok\r\n'
+    '\r\n'
+    'rem --- conda ortami: base mi, envs\\AD mi?\r\n'
+    ':klasor\r\n'
+    'for %%I in ("%PY%") do set "CONDA_ENV=%%~dpI"\r\n'
+    'set "CONDA_ENV=%CONDA_ENV:~0,-1%"\r\n'
+    'if exist "%CONDA_ENV%\\Library\\bin\\conda.bat" set "CONDA_ROOT=%CONDA_ENV%"\r\n'
+    'if exist "%CONDA_ENV%\\condabin\\conda.bat" set "CONDA_ROOT=%CONDA_ENV%"\r\n'
+    'if defined CONDA_ROOT goto :aktif\r\n'
+    'for %%I in ("%CONDA_ENV%\\..\\..") do set "CONDA_ROOT=%%~fI"\r\n'
+    'if exist "%CONDA_ROOT%\\Library\\bin\\conda.bat" set "ENV_ARG=%CONDA_ENV%"\r\n'
+    'if exist "%CONDA_ROOT%\\condabin\\conda.bat" set "ENV_ARG=%CONDA_ENV%"\r\n'
+    'if defined ENV_ARG goto :aktif\r\n'
+    'set "CONDA_ROOT="\r\n'
+    'goto :dogrula\r\n'
+    '\r\n'
+    "rem --- conda activate (base icin argumansiz, app_eyup.bat'taki gibi)\r\n"
+    ':aktif\r\n'
+    'if exist "%CONDA_ROOT%\\Library\\bin\\conda.bat" goto :aktif_lib\r\n'
+    'if exist "%CONDA_ROOT%\\condabin\\conda.bat" goto :aktif_condabin\r\n'
+    'goto :dogrula\r\n'
+    ':aktif_lib\r\n'
+    'if defined ENV_ARG goto :aktif_lib_env\r\n'
+    'call "%CONDA_ROOT%\\Library\\bin\\conda.bat" activate\r\n'
+    'goto :dogrula\r\n'
+    ':aktif_lib_env\r\n'
+    'call "%CONDA_ROOT%\\Library\\bin\\conda.bat" activate "%ENV_ARG%"\r\n'
+    'goto :dogrula\r\n'
+    ':aktif_condabin\r\n'
+    'if defined ENV_ARG goto :aktif_condabin_env\r\n'
+    'call "%CONDA_ROOT%\\condabin\\conda.bat" activate\r\n'
+    'goto :dogrula\r\n'
+    ':aktif_condabin_env\r\n'
+    'call "%CONDA_ROOT%\\condabin\\conda.bat" activate "%ENV_ARG%"\r\n'
+    'goto :dogrula\r\n'
+    '\r\n'
+    'rem --- Python calisiyor mu, surumu 3.9 ya da ustu mu?\r\n'
+    ':dogrula\r\n'
+    '"%PY%" -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 3)" >nul 2>nul\r\n'
+    'set "RC=%ERRORLEVEL%"\r\n'
+    'if "%RC%"=="0" goto :tamam\r\n'
+    'if "%RC%"=="3" goto :eski\r\n'
+    'goto :calismiyor\r\n'
+    '\r\n'
+    ':tamam\r\n'
+    'echo Python: %PY%\r\n'
+    'exit /b 0\r\n'
+    '\r\n'
+    ':yok\r\n'
+    'echo.\r\n'
+    'echo HATA: Python (Anaconda) bulunamadi.\r\n'
+    'echo _ortam.bat dosyasini Not Defteri ile acin ve PY_FIXED satirina python.exe yolunu yazin, ornek:\r\n'
+    'echo     set "PY_FIXED=%USERPROFILE%\\Anaconda3\\python.exe"\r\n'
+    'exit /b 1\r\n'
+    '\r\n'
+    ':eski\r\n'
+    'echo.\r\n'
+    'echo HATA: Python 3.9 ya da ustu gerekiyor. Bulunan: %PY%\r\n'
+    'echo _ortam.bat icindeki PY_FIXED satirina dogru python.exe yolunu yazin.\r\n'
+    'exit /b 1\r\n'
+    '\r\n'
+    ':calismiyor\r\n'
+    'echo.\r\n'
+    'echo HATA: Python calistirilamadi: %PY%\r\n'
+    'echo _ortam.bat icindeki PY_FIXED satirina dogru python.exe yolunu yazin.\r\n'
+    'exit /b 1\r\n'
+    '\r\n'
+    "rem --- yardimci: verilen klasorde python.exe varsa PY'ye yaz\r\n"
+    ':dene\r\n'
+    'if "%~1"=="" exit /b 0\r\n'
+    'if exist "%~1\\python.exe" set "PY=%~1\\python.exe"\r\n'
+    'exit /b 0\r\n'
+)
+
 FILES['demo_synthetic.py'] = (
     '"""Bloomberg olmadan uçtan uca deneme: sentetik piyasa üretir, CSV\'ye yazar, modeli çalıştırır\n'
     've modelin bilinen "doğru" değerleri ne kadar geri bulduğunu raporlar.\n'
@@ -488,7 +644,7 @@ FILES['demo_synthetic.py'] = (
 
 FILES['dibs_curve/__init__.py'] = (
     '"""DİBS getiri eğrisi — trading odaklı, iki katmanlı model."""\n'
-    '__version__ = "0.2.2"\n'
+    '__version__ = "0.2.3"\n'
 )
 
 FILES['dibs_curve/analytics.py'] = (
@@ -2691,6 +2847,133 @@ FILES['dibs_curve/kalman.py'] = (
     '        return pd.DataFrame(rows)\n'
 )
 
+FILES['dibs_curve/ortam.py'] = (
+    '"""Python ortamı yardımcıları (yalnızca standart kütüphane; numpy vb. gerektirmez).\n'
+    '\n'
+    'Kurulum betiği ve kontrol.py bunları kullanır:\n'
+    "  * eksik_paketler()      requirements.txt'teki paketlerden eksik ya da çok eski olanlar\n"
+    "  * pip_ile_degisenler()  Anaconda'nın kendi kurduğu sürümü pip ile değiştirilmiş paketler\n"
+    "                          (örneğin eski bir kurulum numpy'ı 1.21'den 2.x'e yükselttiyse)\n"
+    '"""\n'
+    'from __future__ import annotations\n'
+    '\n'
+    'import json\n'
+    'import re\n'
+    'import sys\n'
+    'from pathlib import Path\n'
+    '\n'
+    'try:\n'
+    '    from importlib.metadata import PackageNotFoundError, version as _dist_version\n'
+    'except ImportError:  # pragma: no cover - Python < 3.8\n'
+    '    _dist_version = None\n'
+    '    PackageNotFoundError = Exception\n'
+    '\n'
+    "# requirements.txt'teki paketler ve conda'daki karşılıkları (matplotlib'in asıl paketi matplotlib-base)\n"
+    'CONDA_NAMES = {\n'
+    '    "numpy": ["numpy", "numpy-base"],\n'
+    '    "scipy": ["scipy"],\n'
+    '    "pandas": ["pandas"],\n'
+    '    "matplotlib": ["matplotlib-base", "matplotlib"],\n'
+    '    "openpyxl": ["openpyxl"],\n'
+    '    "python-dateutil": ["python-dateutil"],\n'
+    '}\n'
+    '\n'
+    '\n'
+    'def version_tuple(v: str) -> tuple:\n'
+    '    """\'1.21.5\' -> (1, 21, 5); \'2.0.0rc1\' -> (2, 0, 0)."""\n'
+    '    parts = []\n'
+    '    for p in v.split(".")[:3]:\n'
+    '        m = re.match(r"\\d+", p)\n'
+    '        if not m:\n'
+    '            break\n'
+    '        parts.append(int(m.group()))\n'
+    '    return tuple(parts)\n'
+    '\n'
+    '\n'
+    'def installed_version(dist: str) -> str | None:\n'
+    '    if _dist_version is None:\n'
+    '        return None\n'
+    '    try:\n'
+    '        return _dist_version(dist)\n'
+    '    except PackageNotFoundError:\n'
+    '        return None\n'
+    '    except Exception:\n'
+    '        return None\n'
+    '\n'
+    '\n'
+    'def read_requirements(path: Path) -> list[tuple[str, str]]:\n'
+    '    """\'numpy>=1.21\' satırlarından [(numpy, 1.21), ...]."""\n'
+    '    out = []\n'
+    '    for line in Path(path).read_text(encoding="utf-8").splitlines():\n'
+    '        line = line.split("#", 1)[0].strip()\n'
+    '        if not line:\n'
+    '            continue\n'
+    '        m = re.match(r"^([A-Za-z0-9_.\\-]+)\\s*>=\\s*([0-9][0-9A-Za-z.]*)$", line)\n'
+    '        if m:\n'
+    '            out.append((m.group(1), m.group(2)))\n'
+    '        else:\n'
+    '            out.append((line, ""))\n'
+    '    return out\n'
+    '\n'
+    '\n'
+    'def eksik_paketler(req_file: Path) -> list[tuple[str, str, str | None]]:\n'
+    '    """[(paket, gereken en düşük sürüm, kurulu sürüm ya da None)] — yalnızca eksik/eski olanlar."""\n'
+    '    out = []\n'
+    '    for name, need in read_requirements(req_file):\n'
+    '        have = installed_version(name)\n'
+    '        if have is None or (need and version_tuple(have) < version_tuple(need)):\n'
+    '            out.append((name, need, have))\n'
+    '    return out\n'
+    '\n'
+    '\n'
+    'def conda_prefix() -> Path | None:\n'
+    '    """Bu Python bir conda/Anaconda ortamındaysa ortamın klasörü."""\n'
+    '    p = Path(sys.prefix)\n'
+    '    return p if (p / "conda-meta").is_dir() else None\n'
+    '\n'
+    '\n'
+    'def conda_original_versions(prefix: Path | None = None) -> dict[str, str]:\n'
+    '    """conda-meta kayıtlarından {conda paket adı: conda\'nın kurduğu sürüm}."""\n'
+    '    prefix = prefix or conda_prefix()\n'
+    '    if prefix is None:\n'
+    '        return {}\n'
+    '    meta = prefix / "conda-meta"\n'
+    '    wanted = {n for names in CONDA_NAMES.values() for n in names}\n'
+    '    out = {}\n'
+    '    for f in meta.glob("*.json"):\n'
+    '        stem = f.name\n'
+    '        if not any(stem.startswith(n + "-") for n in wanted):\n'
+    '            continue\n'
+    '        try:\n'
+    '            rec = json.loads(f.read_text(encoding="utf-8"))\n'
+    '        except Exception:\n'
+    '            continue\n'
+    '        name, ver = rec.get("name"), rec.get("version")\n'
+    '        if name in wanted and ver:\n'
+    '            out[name] = str(ver)\n'
+    '    return out\n'
+    '\n'
+    '\n'
+    'def pip_ile_degisenler(prefix: Path | None = None) -> list[tuple[str, str, str]]:\n'
+    '    """[(paket, Anaconda\'nın kurduğu sürüm, şu an kurulu sürüm)] — sürümü sonradan değişmiş olanlar."""\n'
+    '    orig = conda_original_versions(prefix)\n'
+    '    if not orig:\n'
+    '        return []\n'
+    '    out = []\n'
+    '    for dist, conda_names in CONDA_NAMES.items():\n'
+    '        conda_ver = next((orig[n] for n in conda_names if n in orig), None)\n'
+    '        have = installed_version(dist)\n'
+    '        if conda_ver and have and version_tuple(conda_ver) != version_tuple(have):\n'
+    '            out.append((dist, conda_ver, have))\n'
+    '    return out\n'
+    '\n'
+    '\n'
+    'def geri_alma_komutu(changes: list[tuple[str, str, str]], python: str | None = None) -> str:\n'
+    '    python = python or sys.executable\n'
+    '    pins = " ".join(f"{d}=={v}" for d, v, _ in changes)\n'
+    '    return f\'"{python}" -m pip install {pins}\'\n'
+)
+
 FILES['dibs_curve/pipeline.py'] = (
     '"""Günlük eğri tahminlerini geçmiş boyunca çalıştırır ve panelleri saklar."""\n'
     'from __future__ import annotations\n'
@@ -2769,8 +3052,9 @@ FILES['dibs_curve/pipeline.py'] = (
     '        q_dates = q.loc[q["date"] >= pd.Timestamp(start), "date"]\n'
     '    else:\n'
     '        q_dates = q["date"]\n'
-    '    dates = sorted(d for d in q_dates.unique() if end is None or d <= pd.Timestamp(end))\n'
-    '    by_date = {d: g for d, g in q.groupby("date")}\n'
+    "    # pd.Timestamp'e çevir: eski pandas (1.x) unique() sonucunu numpy.datetime64 olarak döndürür\n"
+    '    dates = sorted(pd.Timestamp(d) for d in q_dates.unique() if end is None or pd.Timestamp(d) <= pd.Timestamp(end))\n'
+    '    by_date = {pd.Timestamp(d): g for d, g in q.groupby("date")}\n'
     '\n'
     '    vol = q.pivot_table(index="date", columns="isin", values="volume", aggfunc="last").sort_index()\n'
     '    vol_roll = vol.fillna(0).rolling(cfg.benchmark_lookback_days, min_periods=1).mean()\n'
@@ -3159,7 +3443,7 @@ FILES['dibs_curve/runner.py'] = (
     '            scenarios: pd.DataFrame | None = None) -> tuple[History, dict]:\n'
     '    out_dir = Path(out_dir)\n'
     '    out_dir.mkdir(parents=True, exist_ok=True)\n'
-    '    dates = np.sort(quotes["date"].unique())\n'
+    '    dates = [pd.Timestamp(d) for d in np.sort(quotes["date"].unique())]\n'
     '    start = dates[max(0, len(dates) - lookback_days)]\n'
     '    print(f"Eğriler tahmin ediliyor ({pd.Timestamp(start).date()} → {pd.Timestamp(dates[-1]).date()}) ...")\n'
     '    hist = run_history(static, quotes, anchor, cfg, start=start, events=events)\n'
@@ -3755,6 +4039,21 @@ FILES['kontrol.py'] = (
     '        except Exception as e:\n'
     '            rep.add("HATA", f"paket {mod}", f"yüklenemedi ({e}). 1_Paketleri_Kur.bat ile kurun.")\n'
     '            ok = False\n'
+    "    # Anaconda: daha önce pip bu paketleri yükseltmiş mi? (aynı Anaconda'yı kullanan başka kodları bozabilir)\n"
+    '    try:\n'
+    '        from dibs_curve.ortam import conda_prefix, geri_alma_komutu, pip_ile_degisenler\n'
+    '\n'
+    '        changed = pip_ile_degisenler()\n'
+    '        if changed:\n'
+    '            desc = ", ".join(f"{d} {c} -> {h}" for d, c, h in changed)\n'
+    '            rep.add("UYARI", "Anaconda paketleri",\n'
+    '                    f"Anaconda\'nın kendi sürümü pip ile değiştirilmiş: {desc}. Bu model yine çalışır; ama aynı "\n'
+    '                    f"Anaconda\'yı kullanan diğer programlarınız etkilenebilir. Sorun yaşarsanız eski sürümlere "\n'
+    '                    f"dönmek için: {geri_alma_komutu(changed)}")\n'
+    '        elif conda_prefix() is not None:\n'
+    '            rep.add("OK", "Anaconda paketleri", "Anaconda\'nın kendi sürümleri yerinde (pip ile değiştirilmemiş)")\n'
+    '    except Exception:\n'
+    '        pass\n'
     '    if need_blpapi:\n'
     '        try:\n'
     '            m = importlib.import_module("blpapi")\n'
@@ -4158,13 +4457,15 @@ FILES['ppk_scenarios.csv'] = (
 )
 
 FILES['requirements.txt'] = (
-    '# Python 3.9 veya üstü (3.9.12 ile test edildi). pip, Python sürümüne uyan paket sürümlerini\n'
-    "# kendisi seçer; Python 3.9'da örneğin numpy 2.0, scipy 1.13, pandas 2.3, matplotlib 3.9 kurulur.\n"
-    'numpy>=1.24\n'
-    'scipy>=1.10\n'
-    'pandas>=2.0\n'
-    'matplotlib>=3.7\n'
-    'openpyxl>=3.1\n'
+    '# Python 3.9 veya üstü (3.9.12 ile test edildi).\n'
+    "# En düşük sürümler Anaconda 2022.05 (Python 3.9.12) ile gelen sürümlerdir: o Anaconda'da\n"
+    '# hepsi zaten kurulu olduğu için pip hiçbir paketi yükseltmez. Daha yeni sürümlerle de çalışır\n'
+    '# (numpy 2.0, pandas 2.3, scipy 1.13, matplotlib 3.9 ile de test edildi).\n'
+    'numpy>=1.21\n'
+    'scipy>=1.7\n'
+    'pandas>=1.4\n'
+    'matplotlib>=3.5\n'
+    'openpyxl>=3.0\n'
     'python-dateutil>=2.8\n'
     "# Bloomberg API (sadece Bloomberg'den veri çekerken gerekli):\n"
     '#   pip install --index-url=https://blpapi.bloomberg.com/repository/releases/python/simple/ blpapi\n'
@@ -4356,6 +4657,40 @@ FILES['tools/build_installer.py'] = (
     '\n'
     'ROOT = Path(__file__).resolve().parents[1]\n'
     'OUT = ROOT / "kurulum" / "dibs_kurulum.py"\n'
+    'OUT_BAT = ROOT / "kurulum" / "Kurulumu_Baslat.bat"\n'
+    '\n'
+    "# Kurulumu_Baslat.bat: _ortam.bat'taki Anaconda bulma/aktif etme kodunu alt program olarak içerir\n"
+    'BAT_HEAD = """@echo off\n'
+    'rem ======================================================================\n'
+    'rem  DIBS egri - KURULUMU BASLATIR. dibs_kurulum.py ile ayni klasorde durmali.\n'
+    "rem  Anaconda'yi bulur, conda activate yapar ve dibs_kurulum.py'yi\n"
+    "rem  Anaconda'nin python.exe'siyle calistirir (app_eyup.bat'taki gibi).\n"
+    'rem ======================================================================\n'
+    'cd /d "%~dp0"\n'
+    'call :ortam\n'
+    'if errorlevel 1 goto :hata\n'
+    'cd /d "%~dp0"\n'
+    '"%PY%" "%~dp0dibs_kurulum.py" %*\n'
+    'if errorlevel 1 goto :hata\n'
+    'exit /b 0\n'
+    ':hata\n'
+    'echo.\n'
+    'echo Kurulum tamamlanamadi. Yukaridaki mesajlara bakin.\n'
+    'pause\n'
+    'exit /b 1\n'
+    '\n'
+    'rem ======================================================================\n'
+    'rem  Asagisi proje klasorundeki _ortam.bat ile aynidir.\n'
+    'rem ======================================================================\n'
+    ':ortam\n'
+    '"""\n'
+    '\n'
+    '\n'
+    'def build_bat() -> None:\n'
+    '    src = (ROOT / "_ortam.bat").read_bytes().decode("ascii").replace("\\r\\n", "\\n")\n'
+    '    body = src.split("\\n", 1)[1] if src.startswith("@echo off") else src\n'
+    '    text = (BAT_HEAD + body).replace("\\r\\n", "\\n").replace("\\n", "\\r\\n")\n'
+    '    OUT_BAT.write_bytes(text.encode("ascii"))\n'
     '\n'
     '# kurulum/ dışarıda: kurulum dosyası kendi içine gömülmesin\n'
     'EXCLUDE_DIRS = {".git", "data", "output", "data_synthetic", "output_synthetic", "dist", "kurulum", "__pycache__",\n'
@@ -4393,6 +4728,9 @@ FILES['tools/build_installer.py'] = (
     '"""DİBS getiri eğrisi — TEK DOSYALIK KURULUM  (sürüm __VERSION__, üretim __BUILT__)\n'
     '\n'
     'Çalıştırma\n'
+    "    Windows + Anaconda: yanındaki Kurulumu_Baslat.bat dosyasına çift tıklayın (Anaconda'yı\n"
+    '    kendisi bulur, "conda activate" yapar ve bu dosyayı Anaconda\'nın python.exe\'siyle çalıştırır).\n'
+    '    Elle:  "C:\\\\Users\\\\...\\\\Anaconda3\\\\python.exe" dibs_kurulum.py\n'
     '    python dibs_kurulum.py              sorular sorarak kurar\n'
     '    python dibs_kurulum.py --evet       soru sormadan, varsayılanlarla kurar\n'
     'Seçenekler\n'
@@ -4406,12 +4744,13 @@ FILES['tools/build_installer.py'] = (
     '    1) Hedef klasörü ve içindeki dibs_curve/, data/, output/, tools/ klasörlerini oluşturur.\n'
     '    2) Proje dosyalarını yazar. Sizin düzenlediğiniz settings.py, universe.csv, events.csv ve\n'
     '       ppk_scenarios.csv zaten varsa ÜZERİNE YAZMAZ; yeni sürümü yanına *.yeni olarak koyar.\n'
-    "    3) İsterseniz Python paketlerini ve Bloomberg API'yi pip ile kurar.\n"
-    '    4) İsterseniz sentetik (gerçek olmayan) veriyle denemeyi çalıştırır.\n'
-    '    5) Klasörü dosya gezgininde açar.\n'
+    "    3) Python paketlerinden yalnızca EKSİK ya da ÇOK ESKİ olanları pip ile kurar; Anaconda'da\n"
+    "       zaten kurulu olan paketlere dokunmaz. Bloomberg API'yi (blpapi) kurulu değilse kurar.\n"
+    '    4) .bat dosyalarının kullanacağı python.exe yolunu _ortam.bat dosyasına yazar.\n'
+    '    5) İsterseniz sentetik (gerçek olmayan) veriyle denemeyi çalıştırır.\n'
+    '    6) Klasörü dosya gezgininde açar.\n'
     '\n'
-    'Gereksinim: Python 3.9 veya üstü (Python 3.9.12 ile test edildi). pip, kurulu Python\n'
-    'sürümüne uyan paket sürümlerini kendisi seçer.\n'
+    'Gereksinim: Python 3.9 veya üstü (Python 3.9.12 / Anaconda 2022.05 paket sürümleriyle test edildi).\n'
     '\n'
     'Bu dosya düz metindir. İçindeki bütün proje dosyaları aşağıda satır satır okunabilir.\n'
     'İnternete yalnızca pip ile paket kurarken çıkar.\n'
@@ -4419,6 +4758,7 @@ FILES['tools/build_installer.py'] = (
     'from __future__ import annotations\n'
     '\n'
     'import argparse\n'
+    'import importlib.util\n'
     'import os\n'
     'import subprocess\n'
     'import sys\n'
@@ -4487,6 +4827,36 @@ FILES['tools/build_installer.py'] = (
     '        return False\n'
     '\n'
     '\n'
+    'def load_ortam(target: Path):\n'
+    '    """Kurulan dibs_curve/ortam.py\'yi (yalnızca standart kütüphane) yükler."""\n'
+    '    spec = importlib.util.spec_from_file_location("dibs_kurulum_ortam", str(target / "dibs_curve" / "ortam.py"))\n'
+    '    mod = importlib.util.module_from_spec(spec)\n'
+    '    spec.loader.exec_module(mod)  # type: ignore[union-attr]\n'
+    '    return mod\n'
+    '\n'
+    '\n'
+    'def fill_python_path(target: Path, exe: str) -> str | None:\n'
+    '    """_ortam.bat içindeki PY_FIXED satırına python.exe yolunu yazar (.bat\'lar bu Python\'u kullanır)."""\n'
+    '    bat = target / "_ortam.bat"\n'
+    '    if not bat.exists() or not exe:\n'
+    '        return None\n'
+    '    p = Path(exe)\n'
+    '    if p.name.lower() == "pythonw.exe" and (p.parent / "python.exe").exists():\n'
+    '        p = p.parent / "python.exe"\n'
+    '    s = str(p)\n'
+    "    # .bat dosyası ASCII; Türkçe karakterli ya da özel işaretli yolda .bat Anaconda'yı kendisi arar\n"
+    '    if not s.isascii() or any(c in s for c in \'%!^&"<>|\'):\n'
+    '        return None\n'
+    '    with open(bat, encoding="ascii", newline="") as f:\n'
+    '        text = f.read()\n'
+    '    marker = \'set "PY_FIXED="\'\n'
+    '    if marker not in text:\n'
+    '        return None\n'
+    '    with open(bat, "w", encoding="ascii", newline="") as f:\n'
+    '        f.write(text.replace(marker, f\'set "PY_FIXED={s}"\', 1))\n'
+    '    return s\n'
+    '\n'
+    '\n'
     'def open_folder(path: Path) -> None:\n'
     '    try:\n'
     '        if sys.platform.startswith("win"):\n'
@@ -4534,25 +4904,54 @@ FILES['tools/build_installer.py'] = (
     '    for rel in kept:\n'
     '        say(f"  {rel} sizin sürümünüz korundu; yeni şablon {rel}.yeni olarak kondu.")\n'
     '\n'
-    '    pk_ok = None\n'
-    '    if not a.paket_yok and ask("\\nPython paketleri (numpy, scipy, pandas, matplotlib, openpyxl) kurulsun mu?",\n'
-    '                               True, a.evet):\n'
-    '        pk_ok = pip_install(["-r", "requirements.txt"], target)\n'
-    '        say("  Paketler kuruldu." if pk_ok else "  Paket kurulumu başarısız — şirket proxy ayarlarını kontrol edin.")\n'
-    '    if not a.blpapi_yok and ask("Bloomberg API (blpapi) kurulsun mu? (Terminal\'in olduğu bilgisayarda gerekli)",\n'
-    '                                True, a.evet):\n'
-    '        ok = pip_install([f"--index-url={BLPAPI_INDEX}", "blpapi"], target)\n'
-    '        say("  blpapi kuruldu." if ok else "  blpapi kurulamadı — daha sonra 1_Paketleri_Kur.bat ile deneyin.")\n'
+    '    if os.name == "nt":\n'
+    '        py = fill_python_path(target, sys.executable)\n'
+    '        say(f"  .bat dosyaları bu Python\'u kullanacak: {py}" if py else\n'
+    '            "  .bat dosyaları Anaconda\'yı kendisi arayacak (_ortam.bat).")\n'
+    '\n'
+    '    ortam = load_ortam(target)\n'
+    '    # 1) eski bir kurulum Anaconda paketlerini pip ile yükseltmiş mi?\n'
+    '    changed = ortam.pip_ile_degisenler()\n'
+    '    if changed:\n'
+    '        say("\\nDİKKAT: Anaconda\'nın kendi kurduğu şu paketlerin sürümü sonradan pip ile değiştirilmiş:")\n'
+    '        for d, c, h in changed:\n'
+    '            say(f"    {d}: Anaconda {c}  ->  şu an {h}")\n'
+    '        say("  Bu model iki durumda da çalışır. Aynı Anaconda\'yı kullanan başka programlarınız bozulduysa")\n'
+    '        say("  Anaconda\'nın sürümlerine geri dönebilirsiniz:")\n'
+    '        say("    " + ortam.geri_alma_komutu(changed))\n'
+    '        if ask("  Şimdi geri dönülsün mü?", False, a.evet):\n'
+    '            ok = pip_install([f"{d}=={c}" for d, c, _ in changed], target)\n'
+    '            say("  Geri dönüldü." if ok else "  Geri dönülemedi — yukarıdaki komutu daha sonra elle çalıştırın.")\n'
+    '    # 2) yalnızca eksik ya da çok eski paketler\n'
+    '    if not a.paket_yok:\n'
+    '        missing = ortam.eksik_paketler(target / "requirements.txt")\n'
+    '        if not missing:\n'
+    '            vers = ", ".join(f"{n} {ortam.installed_version(n)}" for n, _ in\n'
+    '                             ortam.read_requirements(target / "requirements.txt"))\n'
+    '            say(f"\\nPython paketleri zaten kurulu ({vers}) — pip çalıştırılmadı.")\n'
+    '        else:\n'
+    '            desc = ", ".join(f"{n} (gereken >={v}, kurulu: {h or \'yok\'})" for n, v, h in missing)\n'
+    '            say(f"\\nEksik ya da eski paketler: {desc}")\n'
+    '            if ask("Yalnızca bunlar pip ile kurulsun mu? (kurulu diğer paketlere dokunulmaz)", True, a.evet):\n'
+    '                ok = pip_install([f"{n}>={v}" if v else n for n, v, _ in missing], target)\n'
+    '                say("  Paketler kuruldu." if ok else "  Paket kurulumu başarısız — şirket proxy ayarlarını kontrol edin.")\n'
+    '    if not a.blpapi_yok:\n'
+    '        bv = ortam.installed_version("blpapi")\n'
+    '        if bv:\n'
+    '            say(f"Bloomberg API (blpapi) zaten kurulu ({bv}).")\n'
+    '        elif ask("Bloomberg API (blpapi) kurulsun mu? (Terminal\'in olduğu bilgisayarda gerekli)", True, a.evet):\n'
+    '            ok = pip_install([f"--index-url={BLPAPI_INDEX}", "blpapi"], target)\n'
+    '            say("  blpapi kuruldu." if ok else "  blpapi kurulamadı — daha sonra 1_Paketleri_Kur.bat ile deneyin.")\n'
     '    if a.demo or ask("Sentetik veriyle deneme çalıştırılsın mı? (yaklaşık 1 dakika)", False, a.evet):\n'
     '        say("  Deneme çalışıyor ...")\n'
     '        rc = subprocess.call([sys.executable, "demo_synthetic.py"], cwd=str(target))\n'
     '        say("  Deneme bitti: output_synthetic/ klasörüne bakın." if rc == 0 else "  Deneme hata verdi (yukarıya bakın).")\n'
     '\n'
-    '    say("\\nSıradaki adımlar:")\n'
+    '    say("\\nSıradaki adımlar (.bat dosyalarına çift tıklayın; hepsi Anaconda\'yı _ortam.bat ile açar):")\n'
     '    say("  1) universe.csv  -> her satıra bir DİBS ISIN\'i")\n'
     '    say("  2) settings.py   -> pricing_source (ALLQ\'dan), anchor_ticker (TLREF), valör")\n'
-    '    say("  3) Kontrol       -> 5_Kontrol.bat (ya da: python kontrol.py) — bağlantı ve veri doğru mu")\n'
-    '    say("  4) Çalıştırma    -> 3_Bloomberg_Gun_Sonu.bat (ya da: python run_bloomberg.py)")\n'
+    '    say("  3) Kontrol       -> 5_Kontrol.bat — bağlantı ve veri doğru mu")\n'
+    '    say("  4) Çalıştırma    -> 3_Bloomberg_Gun_Sonu.bat")\n'
     '    say("  Ayrıntılar README.md dosyasında.")\n'
     '    if not a.acma:\n'
     '        open_folder(target)\n'
@@ -4582,7 +4981,9 @@ FILES['tools/build_installer.py'] = (
     '    text = TEMPLATE.replace("__VERSION__", version).replace("__BUILT__", built).replace("__FILES__", body, 1)\n'
     '    OUT.parent.mkdir(parents=True, exist_ok=True)\n'
     '    OUT.write_text(text, encoding="utf-8", newline="\\n")\n'
+    '    build_bat()\n'
     '    print(f"{OUT}  ({len(files)} dosya, {OUT.stat().st_size / 1024:.0f} KB)")\n'
+    '    print(f"{OUT_BAT}")\n'
     '    for p in files:\n'
     '        print("  ", p.relative_to(ROOT).as_posix())\n'
     '\n'
@@ -4650,6 +5051,36 @@ def pip_install(args: list[str], cwd: Path) -> bool:
         return False
 
 
+def load_ortam(target: Path):
+    """Kurulan dibs_curve/ortam.py'yi (yalnızca standart kütüphane) yükler."""
+    spec = importlib.util.spec_from_file_location("dibs_kurulum_ortam", str(target / "dibs_curve" / "ortam.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod
+
+
+def fill_python_path(target: Path, exe: str) -> str | None:
+    """_ortam.bat içindeki PY_FIXED satırına python.exe yolunu yazar (.bat'lar bu Python'u kullanır)."""
+    bat = target / "_ortam.bat"
+    if not bat.exists() or not exe:
+        return None
+    p = Path(exe)
+    if p.name.lower() == "pythonw.exe" and (p.parent / "python.exe").exists():
+        p = p.parent / "python.exe"
+    s = str(p)
+    # .bat dosyası ASCII; Türkçe karakterli ya da özel işaretli yolda .bat Anaconda'yı kendisi arar
+    if not s.isascii() or any(c in s for c in '%!^&"<>|'):
+        return None
+    with open(bat, encoding="ascii", newline="") as f:
+        text = f.read()
+    marker = 'set "PY_FIXED="'
+    if marker not in text:
+        return None
+    with open(bat, "w", encoding="ascii", newline="") as f:
+        f.write(text.replace(marker, f'set "PY_FIXED={s}"', 1))
+    return s
+
+
 def open_folder(path: Path) -> None:
     try:
         if sys.platform.startswith("win"):
@@ -4697,25 +5128,54 @@ def main() -> int:
     for rel in kept:
         say(f"  {rel} sizin sürümünüz korundu; yeni şablon {rel}.yeni olarak kondu.")
 
-    pk_ok = None
-    if not a.paket_yok and ask("\nPython paketleri (numpy, scipy, pandas, matplotlib, openpyxl) kurulsun mu?",
-                               True, a.evet):
-        pk_ok = pip_install(["-r", "requirements.txt"], target)
-        say("  Paketler kuruldu." if pk_ok else "  Paket kurulumu başarısız — şirket proxy ayarlarını kontrol edin.")
-    if not a.blpapi_yok and ask("Bloomberg API (blpapi) kurulsun mu? (Terminal'in olduğu bilgisayarda gerekli)",
-                                True, a.evet):
-        ok = pip_install([f"--index-url={BLPAPI_INDEX}", "blpapi"], target)
-        say("  blpapi kuruldu." if ok else "  blpapi kurulamadı — daha sonra 1_Paketleri_Kur.bat ile deneyin.")
+    if os.name == "nt":
+        py = fill_python_path(target, sys.executable)
+        say(f"  .bat dosyaları bu Python'u kullanacak: {py}" if py else
+            "  .bat dosyaları Anaconda'yı kendisi arayacak (_ortam.bat).")
+
+    ortam = load_ortam(target)
+    # 1) eski bir kurulum Anaconda paketlerini pip ile yükseltmiş mi?
+    changed = ortam.pip_ile_degisenler()
+    if changed:
+        say("\nDİKKAT: Anaconda'nın kendi kurduğu şu paketlerin sürümü sonradan pip ile değiştirilmiş:")
+        for d, c, h in changed:
+            say(f"    {d}: Anaconda {c}  ->  şu an {h}")
+        say("  Bu model iki durumda da çalışır. Aynı Anaconda'yı kullanan başka programlarınız bozulduysa")
+        say("  Anaconda'nın sürümlerine geri dönebilirsiniz:")
+        say("    " + ortam.geri_alma_komutu(changed))
+        if ask("  Şimdi geri dönülsün mü?", False, a.evet):
+            ok = pip_install([f"{d}=={c}" for d, c, _ in changed], target)
+            say("  Geri dönüldü." if ok else "  Geri dönülemedi — yukarıdaki komutu daha sonra elle çalıştırın.")
+    # 2) yalnızca eksik ya da çok eski paketler
+    if not a.paket_yok:
+        missing = ortam.eksik_paketler(target / "requirements.txt")
+        if not missing:
+            vers = ", ".join(f"{n} {ortam.installed_version(n)}" for n, _ in
+                             ortam.read_requirements(target / "requirements.txt"))
+            say(f"\nPython paketleri zaten kurulu ({vers}) — pip çalıştırılmadı.")
+        else:
+            desc = ", ".join(f"{n} (gereken >={v}, kurulu: {h or 'yok'})" for n, v, h in missing)
+            say(f"\nEksik ya da eski paketler: {desc}")
+            if ask("Yalnızca bunlar pip ile kurulsun mu? (kurulu diğer paketlere dokunulmaz)", True, a.evet):
+                ok = pip_install([f"{n}>={v}" if v else n for n, v, _ in missing], target)
+                say("  Paketler kuruldu." if ok else "  Paket kurulumu başarısız — şirket proxy ayarlarını kontrol edin.")
+    if not a.blpapi_yok:
+        bv = ortam.installed_version("blpapi")
+        if bv:
+            say(f"Bloomberg API (blpapi) zaten kurulu ({bv}).")
+        elif ask("Bloomberg API (blpapi) kurulsun mu? (Terminal'in olduğu bilgisayarda gerekli)", True, a.evet):
+            ok = pip_install([f"--index-url={BLPAPI_INDEX}", "blpapi"], target)
+            say("  blpapi kuruldu." if ok else "  blpapi kurulamadı — daha sonra 1_Paketleri_Kur.bat ile deneyin.")
     if a.demo or ask("Sentetik veriyle deneme çalıştırılsın mı? (yaklaşık 1 dakika)", False, a.evet):
         say("  Deneme çalışıyor ...")
         rc = subprocess.call([sys.executable, "demo_synthetic.py"], cwd=str(target))
         say("  Deneme bitti: output_synthetic/ klasörüne bakın." if rc == 0 else "  Deneme hata verdi (yukarıya bakın).")
 
-    say("\nSıradaki adımlar:")
+    say("\nSıradaki adımlar (.bat dosyalarına çift tıklayın; hepsi Anaconda'yı _ortam.bat ile açar):")
     say("  1) universe.csv  -> her satıra bir DİBS ISIN'i")
     say("  2) settings.py   -> pricing_source (ALLQ'dan), anchor_ticker (TLREF), valör")
-    say("  3) Kontrol       -> 5_Kontrol.bat (ya da: python kontrol.py) — bağlantı ve veri doğru mu")
-    say("  4) Çalıştırma    -> 3_Bloomberg_Gun_Sonu.bat (ya da: python run_bloomberg.py)")
+    say("  3) Kontrol       -> 5_Kontrol.bat — bağlantı ve veri doğru mu")
+    say("  4) Çalıştırma    -> 3_Bloomberg_Gun_Sonu.bat")
     say("  Ayrıntılar README.md dosyasında.")
     if not a.acma:
         open_folder(target)

@@ -1,10 +1,12 @@
-# Python 3.9 veya üstü (3.9.12 ile test edildi). pip, Python sürümüne uyan paket sürümlerini
-# kendisi seçer; Python 3.9'da örneğin numpy 2.0, scipy 1.13, pandas 2.3, matplotlib 3.9 kurulur.
-numpy>=1.24
-scipy>=1.10
-pandas>=2.0
-matplotlib>=3.7
-openpyxl>=3.1
+# Python 3.9 veya üstü (3.9.12 ile test edildi).
+# En düşük sürümler Anaconda 2022.05 (Python 3.9.12) ile gelen sürümlerdir: o Anaconda'da
+# hepsi zaten kurulu olduğu için pip hiçbir paketi yükseltmez. Daha yeni sürümlerle de çalışır
+# (numpy 2.0, pandas 2.3, scipy 1.13, matplotlib 3.9 ile de test edildi).
+numpy>=1.21
+scipy>=1.7
+pandas>=1.4
+matplotlib>=3.5
+openpyxl>=3.0
 python-dateutil>=2.8
 # Bloomberg API (sadece Bloomberg'den veri çekerken gerekli):
 #   pip install --index-url=https://blpapi.bloomberg.com/repository/releases/python/simple/ blpapi
