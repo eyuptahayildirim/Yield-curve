@@ -20,6 +20,8 @@ maliyet sonrası getirisi ve belirsizlik bantlarının gerçekte tutup tutmadı�
 
 ## Kurulum
 
+Gereksinim: **Python 3.9 veya üstü** (Python 3.9.12 ile uçtan uca test edildi).
+
 **Tek dosyayla (önerilen):** Depodaki `kurulum/dibs_kurulum.py` dosyasını indirip istediğiniz
 klasöre koyun ve çalıştırın:
 

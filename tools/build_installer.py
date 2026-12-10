@@ -68,6 +68,9 @@ Ne yapar
     4) İsterseniz sentetik (gerçek olmayan) veriyle denemeyi çalıştırır.
     5) Klasörü dosya gezgininde açar.
 
+Gereksinim: Python 3.9 veya üstü (Python 3.9.12 ile test edildi). pip, kurulu Python
+sürümüne uyan paket sürümlerini kendisi seçer.
+
 Bu dosya düz metindir. İçindeki bütün proje dosyaları aşağıda satır satır okunabilir.
 İnternete yalnızca pip ile paket kurarken çıkar.
 """
@@ -155,8 +158,8 @@ def open_folder(path: Path) -> None:
 
 
 def main() -> int:
-    if sys.version_info < (3, 10):
-        say(f"Python 3.10 veya üstü gerekiyor; bu Python {sys.version.split()[0]}.")
+    if sys.version_info < (3, 9):
+        say(f"Python 3.9 veya üstü gerekiyor; bu Python {sys.version.split()[0]}.")
         return 1
     ap = argparse.ArgumentParser(description="DİBS getiri eğrisi — tek dosyalık kurulum")
     ap.add_argument("--hedef", default=None, help="kurulum klasörü")
@@ -169,6 +172,7 @@ def main() -> int:
 
     say("=" * 64)
     say(f" DİBS getiri eğrisi — kurulum (sürüm {VERSION}, {BUILT})")
+    say(f" Python {sys.version.split()[0]}  ({sys.executable})")
     say("=" * 64)
     default_target = Path(__file__).resolve().parent / "Yield-curve"
     target = Path(a.hedef).expanduser() if a.hedef else default_target

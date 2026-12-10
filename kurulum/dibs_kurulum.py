@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""DİBS getiri eğrisi — TEK DOSYALIK KURULUM  (sürüm 0.2.0, üretim 2026-12-10)
+"""DİBS getiri eğrisi — TEK DOSYALIK KURULUM  (sürüm 0.2.1, üretim 2026-12-10)
 
 Çalıştırma
     python dibs_kurulum.py              sorular sorarak kurar
@@ -20,6 +20,9 @@ Ne yapar
     4) İsterseniz sentetik (gerçek olmayan) veriyle denemeyi çalıştırır.
     5) Klasörü dosya gezgininde açar.
 
+Gereksinim: Python 3.9 veya üstü (Python 3.9.12 ile test edildi). pip, kurulu Python
+sürümüne uyan paket sürümlerini kendisi seçer.
+
 Bu dosya düz metindir. İçindeki bütün proje dosyaları aşağıda satır satır okunabilir.
 İnternete yalnızca pip ile paket kurarken çıkar.
 """
@@ -31,7 +34,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 BUILT = "2026-12-10"
 PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
 EMPTY_DIRS = ["data", "output"]
@@ -130,6 +133,8 @@ FILES['README.md'] = (
     'maliyet sonrası getirisi ve belirsizlik bantlarının gerçekte tutup tutmadığı.\n'
     '\n'
     '## Kurulum\n'
+    '\n'
+    'Gereksinim: **Python 3.9 veya üstü** (Python 3.9.12 ile uçtan uca test edildi).\n'
     '\n'
     '**Tek dosyayla (önerilen):** Depodaki `kurulum/dibs_kurulum.py` dosyasını indirip istediğiniz\n'
     'klasöre koyun ve çalıştırın:\n'
@@ -440,7 +445,7 @@ FILES['demo_synthetic.py'] = (
 
 FILES['dibs_curve/__init__.py'] = (
     '"""DİBS getiri eğrisi — trading odaklı, iki katmanlı model."""\n'
-    '__version__ = "0.2.0"\n'
+    '__version__ = "0.2.1"\n'
 )
 
 FILES['dibs_curve/analytics.py'] = (
@@ -867,7 +872,7 @@ FILES['dibs_curve/backtest.py'] = (
     '    warmup = warmup or cfg.loo_warmup_days\n'
     '    S = spread_panel(hist)\n'
     '    Y = hist.panel("y_mkt")\n'
-    '    G = hist.panel("good").fillna(False).astype(bool)\n'
+    '    G = hist.panel("good").eq(True)\n'
     '    fitter = PricingCurveFitter(cfg)\n'
     '    dates = hist.dates[warmup::every]\n'
     '    rows = []\n'
@@ -955,7 +960,7 @@ FILES['dibs_curve/backtest.py'] = (
     '    cost_mult = cfg.cost_mult if cost_mult is None else cost_mult\n'
     '    R = residual_panel(hist, col)\n'
     '    P = spread_panel(hist).reindex(index=R.index, columns=R.columns)  # PnL ölçümü\n'
-    '    BA = hist.panel("ba_bp").where(hist.panel("good").fillna(False).astype(bool))\n'
+    '    BA = hist.panel("ba_bp").where(hist.panel("good").eq(True))\n'
     '    cal = hist.events if use_events and hist.events is not None and not hist.events.empty else None\n'
     '    blocks_by_date = {d: cal.signal_blocks(d) for d in R.index} if cal is not None else {}\n'
     '    regimes = cal.df[cal.df["type"] == "REJIM"] if cal is not None else None\n'
@@ -3636,6 +3641,8 @@ FILES['ppk_scenarios.csv'] = (
 )
 
 FILES['requirements.txt'] = (
+    '# Python 3.9 veya üstü (3.9.12 ile test edildi). pip, Python sürümüne uyan paket sürümlerini\n'
+    "# kendisi seçer; Python 3.9'da örneğin numpy 2.0, scipy 1.13, pandas 2.3, matplotlib 3.9 kurulur.\n"
     'numpy>=1.24\n'
     'scipy>=1.10\n'
     'pandas>=2.0\n'
@@ -3886,6 +3893,9 @@ FILES['tools/build_installer.py'] = (
     '    4) İsterseniz sentetik (gerçek olmayan) veriyle denemeyi çalıştırır.\n'
     '    5) Klasörü dosya gezgininde açar.\n'
     '\n'
+    'Gereksinim: Python 3.9 veya üstü (Python 3.9.12 ile test edildi). pip, kurulu Python\n'
+    'sürümüne uyan paket sürümlerini kendisi seçer.\n'
+    '\n'
     'Bu dosya düz metindir. İçindeki bütün proje dosyaları aşağıda satır satır okunabilir.\n'
     'İnternete yalnızca pip ile paket kurarken çıkar.\n'
     '"""\n'
@@ -3973,8 +3983,8 @@ FILES['tools/build_installer.py'] = (
     '\n'
     '\n'
     'def main() -> int:\n'
-    '    if sys.version_info < (3, 10):\n'
-    '        say(f"Python 3.10 veya üstü gerekiyor; bu Python {sys.version.split()[0]}.")\n'
+    '    if sys.version_info < (3, 9):\n'
+    '        say(f"Python 3.9 veya üstü gerekiyor; bu Python {sys.version.split()[0]}.")\n'
     '        return 1\n'
     '    ap = argparse.ArgumentParser(description="DİBS getiri eğrisi — tek dosyalık kurulum")\n'
     '    ap.add_argument("--hedef", default=None, help="kurulum klasörü")\n'
@@ -3987,6 +3997,7 @@ FILES['tools/build_installer.py'] = (
     '\n'
     '    say("=" * 64)\n'
     '    say(f" DİBS getiri eğrisi — kurulum (sürüm {VERSION}, {BUILT})")\n'
+    '    say(f" Python {sys.version.split()[0]}  ({sys.executable})")\n'
     '    say("=" * 64)\n'
     '    default_target = Path(__file__).resolve().parent / "Yield-curve"\n'
     '    target = Path(a.hedef).expanduser() if a.hedef else default_target\n'
@@ -4134,8 +4145,8 @@ def open_folder(path: Path) -> None:
 
 
 def main() -> int:
-    if sys.version_info < (3, 10):
-        say(f"Python 3.10 veya üstü gerekiyor; bu Python {sys.version.split()[0]}.")
+    if sys.version_info < (3, 9):
+        say(f"Python 3.9 veya üstü gerekiyor; bu Python {sys.version.split()[0]}.")
         return 1
     ap = argparse.ArgumentParser(description="DİBS getiri eğrisi — tek dosyalık kurulum")
     ap.add_argument("--hedef", default=None, help="kurulum klasörü")
@@ -4148,6 +4159,7 @@ def main() -> int:
 
     say("=" * 64)
     say(f" DİBS getiri eğrisi — kurulum (sürüm {VERSION}, {BUILT})")
+    say(f" Python {sys.version.split()[0]}  ({sys.executable})")
     say("=" * 64)
     default_target = Path(__file__).resolve().parent / "Yield-curve"
     target = Path(a.hedef).expanduser() if a.hedef else default_target

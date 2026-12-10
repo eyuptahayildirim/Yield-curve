@@ -38,7 +38,7 @@ def loo_pricing(hist: History, every: int | None = None, warmup: int | None = No
     warmup = warmup or cfg.loo_warmup_days
     S = spread_panel(hist)
     Y = hist.panel("y_mkt")
-    G = hist.panel("good").fillna(False).astype(bool)
+    G = hist.panel("good").eq(True)
     fitter = PricingCurveFitter(cfg)
     dates = hist.dates[warmup::every]
     rows = []
@@ -126,7 +126,7 @@ def signal_backtest(hist: History, col: str = "y_pc", z_entry: float | None = No
     cost_mult = cfg.cost_mult if cost_mult is None else cost_mult
     R = residual_panel(hist, col)
     P = spread_panel(hist).reindex(index=R.index, columns=R.columns)  # PnL ölçümü
-    BA = hist.panel("ba_bp").where(hist.panel("good").fillna(False).astype(bool))
+    BA = hist.panel("ba_bp").where(hist.panel("good").eq(True))
     cal = hist.events if use_events and hist.events is not None and not hist.events.empty else None
     blocks_by_date = {d: cal.signal_blocks(d) for d in R.index} if cal is not None else {}
     regimes = cal.df[cal.df["type"] == "REJIM"] if cal is not None else None
