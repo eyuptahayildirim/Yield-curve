@@ -6,8 +6,9 @@
 Kontrol edilenler
   1) Ortam: Python sürümü, paketler, Bloomberg API (blpapi), Anaconda paketleri değişmiş mi
   2) Bloomberg bağlantısı, universe.csv'deki her ISIN'in tanınması, kimlik formatı (sec_template)
-  3) Bugünün fiyatları, kaynak şelalesiyle (ISL1 -> BGN -> BVAL): hangi seri hangi kaynaktan geldi,
-     hangi kaynak hiç gelmiyor. Ayrıca output/fiyat_kontrol_<tarih>.xlsx yazılır: aynı kuralı canlı
+  3) Bugünün fiyatları, kaynak şelalesiyle (ISL1 -> BGN -> BVAL): hangi seri hangi kaynaktan geldi.
+     Fiyatı gelmeyen kaynak için teşhis: birkaç seride PX_LAST/PX_MID/PX_BID/PX_ASK'i farklı kimlik
+     formatlarıyla ister, Bloomberg'in mesajını (yetki, alan yok...) Kaynak_Teşhisi sayfasına yazar. Ayrıca output/fiyat_kontrol_<tarih>.xlsx yazılır: aynı kuralı canlı
      BDP formülleriyle uygulayan Excel; Python'un seçtiğiyle satır satır karşılaştırır.
   4) Her seri için: tür (sabit/kuponsuz/TÜFE/TLREF), kupon ve vade, fiyat, fiyatın tarihi,
      alış > satış gibi bozuk fiyatlar; modelin hesabı ile Bloomberg'in hesabı (aynı valörde):
@@ -311,7 +312,8 @@ def run_bloomberg(rep: Report, today):
     import pandas as pd
 
     from dibs_curve.bbg import BloombergClient, _classify, fetch_prices_waterfall, fetch_quotes_history
-    from dibs_curve.bbg import STALE, fetch_static, identifier_help, resolve_template, waterfall_summary
+    from dibs_curve.bbg import (STALE, diagnose_source, diagnosis_text, fetch_static, identifier_help,
+                                resolve_template, waterfall_summary)
     from settings import CFG, load_universe
 
     section("2) Bloomberg bağlantısı ve evren")
@@ -365,11 +367,26 @@ def run_bloomberg(rep: Report, today):
         out["Fiyat_Kaynagi"] = detail
         for level, text in waterfall_summary(detail, CFG):
             rep.add(level, "fiyat kaynakları" if level == "BİLGİ" else "bugünkü fiyat", text)
-        for pcs in sources:  # kaynak hiç tanınmıyorsa (ör. ISL1 bu kimlik formatıyla yok)
+        # kaynak teşhisi: fiyatı gelmeyen kaynaklarda Bloomberg ne diyor?
+        diags = []
+        for pcs in sources:
             col = f"{pcs}_fiyat"
-            if col in detail and len(detail) and detail[col].isna().all():
-                rep.add("UYARI", f"kaynak {pcs}", f"hiçbir seride {pcs} fiyatı gelmedi — kaynak kodunu ve kimlik "
-                                                 "formatını Excel'deki BDP ile karşılaştırın")
+            if col not in detail:
+                continue
+            miss = detail.loc[detail[col].isna(), "isin"].tolist()
+            if not miss:
+                rep.add("OK", f"kaynak {pcs}", f"{len(detail)} serinin hepsinde {pcs} fiyatı var")
+                continue
+            d = diagnose_source(client, miss, pcs, CFG)
+            diags.append(d)
+            if pcs == sources[-1]:
+                rep.add("UYARI", f"kaynak {pcs}", f"{len(miss)}/{len(detail)} seride {pcs} fiyatı yok. "
+                                                  + diagnosis_text(d, pcs, CFG))
+            else:  # ISL1/BGN'in her seride olmaması normaldir; şelale bir sonrakine geçer
+                rep.add("BİLGİ", f"kaynak {pcs}", f"{len(miss)}/{len(detail)} seride {pcs} fiyatı yok (normal "
+                                                  f"olabilir; şelale sonraki kaynağa geçer). Ayrıntı: Kaynak_Teşhisi")
+        if diags:
+            out["Kaynak_Teşhisi"] = pd.concat(diags, ignore_index=True)
         share = float((detail["kaynak"] == sources[-1]).mean()) if len(detail) and len(sources) > 1 else 0.0
         if share > MAX_LAST_SOURCE_SHARE and today.weekday() < 5:
             rep.add("UYARI", "bayat kaynaklar",

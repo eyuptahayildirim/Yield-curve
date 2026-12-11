@@ -136,8 +136,9 @@ BVAL'in neden boş olduğunu kontrol Excel'indeki BVAL hücresi (`#N/A Field Not
 ve `Python_Detay` sayfasının `neden` sütunu söyler. Mesaj yetki/abonelik hatasıysa program bunu
 ayrıca uyarır; o durumda BVAL erişimi için Bloomberg temsilcinize sorun.
 
-Fiyat = seçilen kaynağın `PX_LAST`'ı; alış/satış aynı kaynaktan alınır ve yalnızca makas/ağırlık
-için kullanılır. Kaynak sırası `settings.py > price_sources`'tan değiştirilebilir.
+Fiyat = seçilen kaynağın `PX_LAST`'ı; kaynak `PX_LAST` yayımlamıyorsa (bazı kaynaklar, ör. BVAL
+bazı serilerde, yalnızca alış/orta/satış verir) `PX_MID`. Alış/satış aynı kaynaktan alınır ve
+yalnızca makas/ağırlık için kullanılır. Kaynak sırası `settings.py > price_sources`'tan değiştirilebilir.
 
 **Geçmiş günler** (z-skor, backtest için) BDH ile aynı sırayla seçilir. Geçmişte
 `LAST_UPDATE_DT` olmadığından bir kaynağın o günkü fiyatı şu durumda "güncellenmemiş" sayılır:
@@ -149,7 +150,7 @@ Bloomberg açıkken Excel'de açın. Her satırda:
 | Sütunlar | İçerik |
 |---|---|
 | ISIN, Ad | Seri |
-| ISL1 / BGN / BVAL: son güncelleme, PX_LAST | Canlı `BDP` formülleri |
+| ISL1 / BGN / BVAL: son güncelleme, PX_LAST, PX_MID | Canlı `BDP` formülleri |
 | Excel'in seçimi: kaynak, fiyat, fiyat tarihi | Yukarıdaki kural, Excel formülüyle (`EĞER`/`BUGÜN`) |
 | Python'un seçimi: kaynak, fiyat, fiyat tarihi | Programın çektiği ve modelde kullandığı değerler |
 | fark, durum | `AYNI` (yeşil) / `BAYAT`, `YOK` (sarı) / `KAYNAK FARKLI`, `FİYAT FARKLI` (kırmızı) |
@@ -174,8 +175,11 @@ Sonuç ekrana yazılır ve `output/kontrol_<tarih>.xlsx`'e kaydedilir; her satı
 1. Python, paketler, blpapi; Anaconda paketleri sonradan pip ile değiştirilmiş mi.
 2. Bloomberg bağlantısı; kimlik formatı (`sec_template`) çalışıyor mu (çalışmıyorsa diğer
    formatları dener ve çalışanı söyler); `universe.csv`'deki her ISIN tanınıyor mu.
-3. Bugünün fiyatları: kaç seri ISL1/BGN/BVAL'den geldi, hiç gelmeyen kaynak var mı, serilerin
-   yarısından fazlası BVAL'e düştüyse uyarı. `fiyat_kontrol_<tarih>.xlsx` de yazılır.
+3. Bugünün fiyatları: kaç seri ISL1/BGN/BVAL'den geldi, serilerin yarısından fazlası BVAL'e
+   düştüyse uyarı. Fiyatı gelmeyen kaynak için **teşhis**: birkaç seride `PX_LAST`, `PX_MID`,
+   `PX_BID`, `PX_ASK` alanlarını farklı kimlik formatlarıyla ister ve Bloomberg'in mesajını
+   (`Kaynak_Teşhisi` sayfası) yorumlar: yetki/abonelik eksikliği mi, alan mı boş, format mı yanlış.
+   `fiyat_kontrol_<tarih>.xlsx` de yazılır.
 4. Her seride tür, kupon, vade, fiyat ve fiyat tarihi; bozuk ya da bayat fiyatlar. Modelin hesabı
    Bloomberg'inkiyle (seçilen kaynağın getirisiyle) aynı valörde karşılaştırılır:
    - **İşlemiş faiz** tutmuyorsa kupon takvimi ya da valör yanlıştır.

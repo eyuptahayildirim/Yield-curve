@@ -22,7 +22,7 @@ STATIC_FIELDS = [
     "NAME", "ID_ISIN", "CPN", "CPN_FREQ", "CPN_TYP", "MATURITY", "ISSUE_DT",
     "AMT_OUTSTANDING", "INFLATION_LINKED_INDICATOR", "FLOATER", "SECURITY_TYP",
 ]
-QUOTE_FIELDS = ["PX_BID", "PX_ASK", "PX_LAST", "PX_VOLUME"]
+QUOTE_FIELDS = ["PX_BID", "PX_ASK", "PX_LAST", "PX_MID", "PX_VOLUME"]
 
 
 class BloombergClient:
@@ -317,7 +317,9 @@ def fetch_static(client: BloombergClient, isins: list[str], cfg: Config) -> pd.D
 
 
 # ====================================================================== fiyat kaynağı şelalesi
-PRICE_FIELDS = ["PX_LAST", "PX_BID", "PX_ASK", "PX_VOLUME", "LAST_UPDATE_DT"]
+PRICE_FIELDS = ["PX_LAST", "PX_MID", "PX_BID", "PX_ASK", "PX_VOLUME", "LAST_UPDATE_DT"]
+# Kaynak teşhisi (kontrol.py): fiyatı gelmeyen kaynak için bakılan alanlar
+DIAG_FIELDS = ["PX_LAST", "PX_MID", "PX_BID", "PX_ASK", "LAST_UPDATE_DT", "NAME"]
 
 
 def _f(x) -> float:
@@ -347,7 +349,8 @@ def _note(r: dict) -> str:
 
 
 def choose_source(per_source: dict, sources: list, today) -> tuple:
-    """Kural (Excel'deki formülle aynı): sırayla, LAST_UPDATE_DT = bugün ve PX_LAST dolu olan ilk
+    """Kural (Excel'deki formülle aynı; 'fiyat' = PX_LAST, o boşsa PX_MID): sırayla, LAST_UPDATE_DT =
+    bugün ve fiyatı dolu olan ilk
     kaynak; hiçbiri yoksa SONUNCU kaynak (tarihine bakılmaz). Sonuncu kaynakta da fiyat yoksa:
     başka kaynakta eski fiyat varsa 'BAYAT', hiç fiyat yoksa 'YOK' (ikisi de bugünkü eğriye girmez).
     (kaynak, neden) döner."""
@@ -392,7 +395,7 @@ def fetch_prices_waterfall(client: BloombergClient, isins: list[str], cfg: Confi
     """BDP ile bugünün fiyatı, kaynak şelalesiyle (ISL1 -> BGN -> BVAL).
 
     Satır = ISIN. Sütunlar: her kaynak için <K>_güncelleme, <K>_fiyat, <K>_alış, <K>_satış; seçilen
-    kaynak, fiyat (PX_LAST), alış, satış, hacim, fiyat_tarihi, son bilinen fiyat/tarih/kaynak, neden
+    kaynak, fiyat (PX_LAST; kaynak yayımlamıyorsa PX_MID), alış, satış, hacim, fiyat_tarihi, son bilinen fiyat/tarih/kaynak, neden
     ve istenen ek alanlar. kaynak = 'BAYAT' / 'YOK' ise seri bugünkü eğriye girmez; model onu geçmiş
     fiyatlarından ve eğriden fiyatlar (rapordaki LikitOlmayan sayfası)."""
     today = pd.Timestamp(today or dt.date.today()).normalize()
@@ -407,7 +410,10 @@ def fetch_prices_waterfall(client: BloombergClient, isins: list[str], cfg: Confi
             continue
         err = r.get("error") if "error" in raw.columns else None
         fe = r.get("field_errors") if "field_errors" in raw.columns else None
-        rec = {"error": err if isinstance(err, str) else None, "last": _f(r.get("PX_LAST")),
+        px_last, px_mid = _f(r.get("PX_LAST")), _f(r.get("PX_MID"))
+        # fiyat = PX_LAST; kaynak PX_LAST yayımlamıyorsa (bazı kaynaklar yalnızca alış/orta/satış verir) PX_MID
+        last, fld = (px_last, "PX_LAST") if np.isfinite(px_last) else (px_mid, "PX_MID" if np.isfinite(px_mid) else None)
+        rec = {"error": err if isinstance(err, str) else None, "last": last, "field": fld,
                "bid": _f(r.get("PX_BID")), "ask": _f(r.get("PX_ASK")), "volume": _f(r.get("PX_VOLUME")),
                "upd": _d(r.get("LAST_UPDATE_DT")), "field_errors": fe if isinstance(fe, str) else None}
         for f in extra_fields:
@@ -423,6 +429,7 @@ def fetch_prices_waterfall(client: BloombergClient, isins: list[str], cfg: Confi
             u = r.get("upd")
             row[f"{pcs}_güncelleme"] = u.date() if u is not None else None
             row[f"{pcs}_fiyat"] = r.get("last", np.nan)
+            row[f"{pcs}_alan"] = r.get("field")
             row[f"{pcs}_alış"] = r.get("bid", np.nan)
             row[f"{pcs}_satış"] = r.get("ask", np.nan)
         c = ps.get(src) or {}
@@ -440,6 +447,57 @@ def fetch_prices_waterfall(client: BloombergClient, isins: list[str], cfg: Confi
 
 
 AUTH_WORDS = ("auth", "entitle", "subscri", "permission", "privilege", "not allowed", "restricted")
+
+
+def diagnose_source(client, isins: list, pcs: str, cfg: Config, n: int = 3) -> pd.DataFrame:
+    """Fiyatı gelmeyen bir kaynak için birkaç ISIN'de, ayardaki ve diğer kimlik formatlarıyla
+    DIAG_FIELDS alanlarını ister; Bloomberg'in döndürdüğü değerleri ve hata mesajlarını tablo yapar."""
+    tpls = [cfg.sec_template] + [t for t in TEMPLATE_CANDIDATES if t != cfg.sec_template]
+    rows = []
+    for tpl in tpls:
+        secs = {tpl.format(isin=i, pcs=pcs): i for i in isins[:n]}
+        try:
+            raw = client.ref(list(secs), DIAG_FIELDS)
+        except Exception as e:
+            rows.append({"kaynak": pcs, "kimlik_formatı": tpl, "hata": f"istek başarısız: {e}"})
+            continue
+        for _, r in raw.iterrows():
+            err = r.get("error") if "error" in raw.columns else None
+            fe = r.get("field_errors") if "field_errors" in raw.columns else None
+            rec = {"kaynak": pcs, "kimlik_formatı": tpl, "isin": secs.get(r["security"]), "kimlik": r["security"]}
+            for f in DIAG_FIELDS:
+                v = r.get(f) if f in raw.columns else None
+                rec[f] = None if v is None or (isinstance(v, float) and np.isnan(v)) else v
+            rec["hata"] = err if isinstance(err, str) else (fe if isinstance(fe, str) else None)
+            rows.append(rec)
+    return pd.DataFrame(rows)
+
+
+def diagnosis_text(diag: pd.DataFrame, pcs: str, cfg: Config) -> str:
+    """diagnose_source sonucundan tek cümlelik yorum."""
+    if diag is None or diag.empty:
+        return f"{pcs} için teşhis yapılamadı."
+    have = lambda d, f: d[f].notna() if f in d else pd.Series(False, index=d.index)  # noqa: E731
+    cur = diag[diag["kimlik_formatı"] == cfg.sec_template]
+    msgs = cur["hata"].dropna().astype(str)
+    if len(msgs) and msgs.str.lower().str.contains("|".join(AUTH_WORDS)).any():
+        return (f"{pcs}: Bloomberg yetki/abonelik hatası veriyor ({msgs.iloc[0]}). Terminal'de görünse de "
+                f"Excel/API ile indirme izniniz yok; Bloomberg temsilcinize {pcs} erişimini sorun.")
+    if have(cur, "PX_MID").any() or have(cur, "PX_BID").any():
+        return (f"{pcs}: PX_LAST boş ama orta/alış fiyatı geliyor; program artık PX_MID'i kullanıyor "
+                f"(ör. {cur.loc[have(cur, 'PX_MID') | have(cur, 'PX_BID'), 'kimlik'].iloc[0]}).")
+    other = diag[(diag["kimlik_formatı"] != cfg.sec_template) & (have(diag, "PX_LAST") | have(diag, "PX_MID"))]
+    if len(other):
+        t = other["kimlik_formatı"].iloc[0]
+        return (f"{pcs}: ayardaki kimlik formatıyla fiyat gelmiyor ama {t!r} ile geliyor "
+                f"(ör. {other['kimlik'].iloc[0]}). Excel'de bu formatla deneyin ve bize bildirin.")
+    if have(cur, "NAME").any():
+        m = f" Bloomberg'in mesajı: {msgs.iloc[0]}." if len(msgs) else ""
+        return (f"{pcs}: seri tanınıyor ama {pcs} kaynağında hiçbir fiyat alanı (PX_LAST/PX_MID/PX_BID/PX_ASK) "
+                f"dolu değil.{m} Terminal'de seriyi açıp ALLQ'da {pcs} satırının kodunu kontrol edin; kod "
+                f"farklıysa (ör. bölgesel BVAL kodu) settings.py > price_sources'a onu yazın.")
+    m = f" ({msgs.iloc[0]})" if len(msgs) else ""
+    return f"{pcs}: bu kimlikler Bloomberg'de tanınmıyor{m}."
 
 
 def waterfall_summary(detail: pd.DataFrame, cfg: Config) -> list:
@@ -505,7 +563,7 @@ def fetch_quotes_history(client: BloombergClient, isins: list[str], start, end, 
             "isin": raw["security"].map(dict(zip(secs, isins))),
             "bid": _num_col(raw, "PX_BID"),
             "ask": _num_col(raw, "PX_ASK"),
-            "last": _num_col(raw, "PX_LAST"),
+            "last": _num_col(raw, "PX_LAST").fillna(_num_col(raw, "PX_MID")),
             "volume": _num_col(raw, "PX_VOLUME"),
             "source": pcs, "rank": rank,
         }))

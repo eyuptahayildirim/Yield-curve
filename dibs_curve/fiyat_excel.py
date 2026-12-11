@@ -79,8 +79,8 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
     c += 2
     src_cols = {}
     for pcs in sources:
-        src_cols[pcs] = (c, c + 1)  # (güncelleme, fiyat)
-        c += 2
+        src_cols[pcs] = (c, c + 1, c + 2)  # (güncelleme, PX_LAST, PX_MID)
+        c += 3
     COL["kaynak"], COL["fiyat"], COL["tarih"] = c, c + 1, c + 2
     c += 3
     if with_py:
@@ -93,7 +93,7 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
     ws["A1"], ws["A1"].font = "Bugün", bold
     ws["B1"] = "=TODAY()"
     ws["B1"].number_format = DATE_FMT
-    ws["C1"] = f"Kural: {rule}. Fiyat = seçilen kaynağın PX_LAST'ı."
+    ws["C1"] = f"Kural: {rule}. Fiyat = seçilen kaynağın PX_LAST'ı (kaynak PX_LAST vermiyorsa PX_MID)."
     ws["A2"], ws["A2"].font = "Python verisi", bold
     if with_py:
         ws["B2"] = (run_time or dt.datetime.now()).strftime("%d.%m.%Y %H:%M")
@@ -106,11 +106,12 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
 
     # ---- başlıklar (3: grup, 4: alan)
     hdr = 4
-    for pcs, (cu, cp) in src_cols.items():
+    for pcs, (cu, cp, cm) in src_cols.items():
         ws.cell(3, cu, pcs).font = bold
-        ws.merge_cells(start_row=3, start_column=cu, end_row=3, end_column=cp)
+        ws.merge_cells(start_row=3, start_column=cu, end_row=3, end_column=cm)
         ws.cell(hdr, cu, "son güncelleme")
         ws.cell(hdr, cp, "PX_LAST")
+        ws.cell(hdr, cm, "PX_MID")
     ws.cell(3, COL["kaynak"], "Excel'in seçimi").font = bold
     ws.merge_cells(start_row=3, start_column=COL["kaynak"], end_row=3, end_column=COL["tarih"])
     ws.cell(hdr, COL["isin"], "ISIN")
@@ -144,24 +145,32 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         ws.cell(r, COL["isin"], isins[k] if k < len(isins) else None)
         sec_static = excel_sec_expr(cfg.sec_template, A, cfg.static_source or sources[0])
         ws.cell(r, COL["ad"], f'=IF({A}="","",BDP({sec_static},"NAME"))')
-        for pcs, (cu, cp) in src_cols.items():
+        for pcs, (cu, cp, cm) in src_cols.items():
             sec = excel_sec_expr(cfg.sec_template, A, pcs)
             ws.cell(r, cu, f'=IF({A}="","",BDP({sec},"LAST_UPDATE_DT"))').number_format = DATE_FMT
             ws.cell(r, cp, f'=IF({A}="","",BDP({sec},"PX_LAST"))').number_format = PRICE_FMT
+            ws.cell(r, cm, f'=IF({A}="","",BDP({sec},"PX_MID"))').number_format = PRICE_FMT
+
+        def has(pcs):  # kaynağın fiyatı var mı (PX_LAST ya da PX_MID)
+            _, cp, cm = src_cols[pcs]
+            return f"OR(ISNUMBER({_col(cp)}{r}),ISNUMBER({_col(cm)}{r}))"
+
+        def pxe(pcs):  # kaynağın fiyatı: PX_LAST, yoksa PX_MID
+            _, cp, cm = src_cols[pcs]
+            return f"IF(ISNUMBER({_col(cp)}{r}),{_col(cp)}{r},{_col(cm)}{r})"
         # kaynak: bugün güncellenmiş ve fiyatı olan ilk kaynak; yoksa sonuncu (fiyatı varsa)
-        lu, lp = src_cols[sources[-1]]
-        others = ",".join(f"ISNUMBER({_col(src_cols[q][1])}{r})" for q in sources[:-1]) or "FALSE"
-        expr = f'IF(ISNUMBER({_col(lp)}{r}),"{sources[-1]}",IF(OR({others}),"BAYAT","YOK"))'
+        others = ",".join(has(q) for q in sources[:-1]) or "FALSE"
+        expr = f'IF({has(sources[-1])},"{sources[-1]}",IF(OR({others}),"BAYAT","YOK"))'
         for pcs in reversed(sources[:-1]):
-            cu, cp = src_cols[pcs]
-            fresh = f"AND(ISNUMBER({_col(cp)}{r}),IFERROR(INT({_col(cu)}{r}*1),0)=$B$1)"
+            cu = src_cols[pcs][0]
+            fresh = f"AND({has(pcs)},IFERROR(INT({_col(cu)}{r}*1),0)=$B$1)"
             expr = f'IF({fresh},"{pcs}",{expr})'
         ws.cell(r, COL["kaynak"], f'=IF({A}="","",{expr})').fill = pick_fill
         K = f"{_col(COL['kaynak'])}{r}"
         px, dd = '""', '""'
         for pcs in reversed(sources):
-            cu, cp = src_cols[pcs]
-            px = f'IF({K}="{pcs}",{_col(cp)}{r},{px})'
+            cu = src_cols[pcs][0]
+            px = f'IF({K}="{pcs}",{pxe(pcs)},{px})'
             dd = f'IF({K}="{pcs}",{_col(cu)}{r},{dd})'
         cf = ws.cell(r, COL["fiyat"], f'=IF({A}="","",{px})')
         cf.number_format, cf.fill = PRICE_FMT, pick_fill
@@ -240,7 +249,8 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         "FİYAT KONTROLÜ — nasıl çalışır",
         "",
         f"Kural (Python ile aynı): {rule}.",
-        "Bir kaynak 'bugün güncellenmiş' sayılır: LAST_UPDATE_DT = bugün (B1 hücresi) ve PX_LAST dolu.",
+        "Bir kaynak 'bugün güncellenmiş' sayılır: LAST_UPDATE_DT = bugün (B1 hücresi) ve fiyatı dolu.",
+        "Fiyat = PX_LAST; kaynak PX_LAST yayımlamıyorsa (bazı kaynaklar yalnızca alış/orta/satış verir) PX_MID.",
         f"Hiçbiri bugün güncellenmemişse {sources[-1]} alınır (tarihine bakılmaz).",
         f"{sources[-1]} da boşsa: diğer kaynaklarda eski fiyat varsa 'BAYAT', hiç fiyat yoksa 'YOK'. Bu seriler",
         "bugünkü eğriye girmez; model adil fiyatlarını eğri + spread geçmişinden hesaplar (dibs_egri raporu,",
