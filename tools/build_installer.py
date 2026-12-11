@@ -185,19 +185,22 @@ def ask(question: str, default: bool, auto: bool) -> bool:
     return ans[0] in ("e", "y")
 
 
-def write_files(target: Path) -> tuple[int, list[str]]:
-    written, kept = 0, []
+def write_files(target: Path) -> tuple[int, list[str], list[str]]:
+    written, kept, updated = 0, [], []
     for rel, content in FILES.items():
         path = target / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         if rel in PRESERVE and path.exists():
             old = path.read_text(encoding="utf-8", errors="replace")
+            if old == content:
+                continue
             unchanged = hashlib.sha256(path.read_bytes()).hexdigest() in SHIPPED_HASHES.get(rel, [])
-            if old != content and not unchanged:
+            if not unchanged:  # sizin değiştirdiğiniz dosya: korunur, yenisi yanına
                 with open(path.with_name(path.name + ".yeni"), "w", encoding="utf-8", newline="") as f:
                     f.write(content)
                 kept.append(rel)
-            continue
+                continue
+            updated.append(rel)  # hiç değiştirilmemiş eski sürüm: güncellenir
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(content)
         written += 1
@@ -208,7 +211,7 @@ def write_files(target: Path) -> tuple[int, list[str]]:
             (target / rel).unlink()
         except OSError:
             pass
-    return written, kept
+    return written, kept, updated
 
 
 def pip_install(args: list[str], cwd: Path) -> bool:
@@ -293,10 +296,12 @@ def main() -> int:
     update = target.exists() and any(target.iterdir())
     say(f"\nKlasör: {target}" + ("  (var olan kurulum güncellenecek)" if update else ""))
 
-    written, kept = write_files(target)
+    written, kept, updated = write_files(target)
     say(f"  {written} dosya yazıldı; data/ ve output/ klasörleri hazır.")
     for rel in kept:
         say(f"  {rel} sizin sürümünüz korundu; yeni şablon {rel}.yeni olarak kondu.")
+    for rel in updated:
+        say(f"  {rel} değiştirilmemişti; yeni sürümle güncellendi.")
 
     if os.name == "nt":
         py = fill_python_path(target, sys.executable)
