@@ -39,7 +39,10 @@ def _existing_template(path: Path):
 def write_template(force: bool = False) -> int:
     from dibs_curve.fiyat_excel import write_price_check
     from dibs_curve.universe import load_universe
+    from dibs_curve.ayarlar import apply_overrides
     from settings import CFG
+
+    apply_overrides(CFG)
 
     try:
         isins = load_universe()
@@ -89,7 +92,10 @@ def main() -> int:
                                 resolve_template)
     from dibs_curve.fiyat_excel import write_price_check
     from dibs_curve.universe import load_universe, universe_source
+    from dibs_curve.ayarlar import apply_overrides
     from settings import CFG
+
+    apply_overrides(CFG)
 
     ids = load_universe()
     if not ids:

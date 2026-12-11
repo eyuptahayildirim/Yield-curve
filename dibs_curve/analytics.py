@@ -86,14 +86,15 @@ def spread_panel(hist: History) -> pd.DataFrame:
     """Piyasa getirisi - fiyatlama eğrisi model getirisi (bp), sadece iyi kotasyonlarda."""
     L = hist.long
     s = (L["y_mkt"] - L["y_pc"]) * 1e4
-    s = s.where(L["good"])
+    s = s.where(L["good"] & (s.abs() <= hist.cfg.resid_clip_bp))  # kötü gün / veri hatası istatistiğe girmez
     return L.assign(s=s).pivot(index="date", columns="isin", values="s").sort_index()
 
 
 def residual_panel(hist: History, col: str = "y_fv") -> pd.DataFrame:
     """Piyasa getirisi - adil değer getirisi (bp); + = ucuz, - = pahalı."""
     L = hist.long
-    r = ((L["y_mkt"] - L[col]) * 1e4).where(L["good"])
+    r = (L["y_mkt"] - L[col]) * 1e4
+    r = r.where(L["good"] & (r.abs() <= hist.cfg.resid_clip_bp))
     return L.assign(r=r).pivot(index="date", columns="isin", values="r").sort_index()
 
 
@@ -307,18 +308,45 @@ def illiquid_pricing(hist: History, asof=None) -> pd.DataFrame:
     return pd.DataFrame(rows).set_index("isin").sort_values("vadeye_yil")
 
 
+def short_basis_bp(curve, anchor_cont) -> float:
+    """Kısa uç bazı: eğrinin ilk segmenti (bugün -> ilk PPK) − TLREF, basit gecelik, bp."""
+    if anchor_cont is None or not hasattr(curve, "fs") or not len(curve.fs):
+        return np.nan
+    f0 = float(curve.fs[0])
+    return float((365 * np.expm1(f0 / 365) - 365 * np.expm1(anchor_cont / 365)) * 1e4)
+
+
 def curve_history(hist: History, tenors=(0.25, 1.0, 2.0, 5.0, 10.0)) -> pd.DataFrame:
-    """Fiyatlama eğrisinin günlük sıfır faizleri (yıllık bileşik %)."""
+    """Fiyatlama eğrisinin günlük sıfır faizleri (yıllık bileşik %). Kötü uyumlu günlerde faizler boş;
+    en uzun serinin vadesinden uzun vadeler (düz forward ile uzatma) de boş bırakılır."""
     rows = []
     for d in hist.dates:
         c = hist.pc[d].curve
-        z = c.zero_annual(np.array(tenors)) * 100
         snap = hist.snaps[d]
+        ok = hist.quality.get(d, {}).get("ok", True)
+        max_t = max((b.maturity - snap.settle).days / 365.0 for b in snap.bonds)
+        T = np.array(tenors)
+        z = np.where(ok & (T <= max_t + 0.25), c.zero_annual(T) * 100, np.nan)
         anc = 100 * 365 * np.expm1(snap.anchor_cont / 365) if snap.anchor_cont is not None else np.nan
-        rows.append([d, anc, hist.pc[d].rmse_bp, hist.fv[d].rmse_bp, hist.sv[d].rmse_bp] + list(z))
-    cols = ["tarih", "çıpa_gecelik_%", "RMSE_fiyatlama_bp", "RMSE_adil_bp", "RMSE_svensson_bp"] + \
-           [f"sıfır_{t:g}Y_%" for t in tenors]
+        rows.append([d, anc, short_basis_bp(c, snap.anchor_cont) if ok else np.nan, ok,
+                     hist.pc[d].rmse_bp, hist.fv[d].rmse_bp, hist.sv[d].rmse_bp] + list(z))
+    cols = ["tarih", "çıpa_gecelik_%", "kısa_uç_bazı_bp", "uyum_iyi", "RMSE_fiyatlama_bp", "RMSE_adil_bp",
+            "RMSE_svensson_bp"] + [f"sıfır_{t:g}Y_%" for t in tenors]
     return pd.DataFrame(rows, columns=cols)
+
+
+def quality_table(hist: History) -> pd.DataFrame:
+    """Günlük uyum kalitesi: kötü günler, ayıklanan kaba veri hataları, eğriden en çok sapan seriler."""
+    rows = []
+    for d, q in hist.quality.items():
+        rows.append({"tarih": pd.Timestamp(d).date(), "durum": "İYİ" if q["ok"] else "KÖTÜ", "neden": q["neden"],
+                     "RMSE_bp": round(q["rmse_bp"], 1), "kullanılan_seri": q["kullanılan"],
+                     "ayıklanan_veri_hatası": q["ayıklanan"], "en_çok_sapan_3_seri": q["en_kötü"]})
+    df = pd.DataFrame(rows)
+    if len(df):  # önce kötü günler ve veri hatası olanlar, sonra en yeni
+        df["_s"] = (df["durum"] == "KÖTÜ").astype(int) * 2 + (df["ayıklanan_veri_hatası"] != "").astype(int)
+        df = df.sort_values(["_s", "tarih"], ascending=[False, False]).drop(columns="_s")
+    return df
 
 
 def curve_table(hist: History, asof=None, tenors=None) -> pd.DataFrame:

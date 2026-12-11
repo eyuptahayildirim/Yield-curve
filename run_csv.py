@@ -16,7 +16,10 @@ from pathlib import Path
 
 from dibs_curve.data import load_anchor_csv, load_quotes_csv, load_static_csv
 from dibs_curve.runner import run_all
+from dibs_curve.ayarlar import apply_overrides
 from settings import CFG, LOOKBACK_DAYS, load_optional_inputs
+
+LOOKBACK_DAYS = apply_overrides(CFG, LOOKBACK_DAYS)  # panelden (ayarlar.json) değiştirilen ayarlar
 
 
 def main():

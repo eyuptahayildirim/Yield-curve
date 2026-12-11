@@ -160,7 +160,7 @@ def plot_cloud(hist: History, path, n: int = 400):
     c = kf_scale(hist)
     curves = hist.kalman.sample_curves(kd, n=n, var_scale=c)
     ttm = np.array([(b.maturity - snap.settle).days / 365.0 for b in snap.bonds])
-    tmax = max(10.0, float(np.ceil(ttm.max())))
+    tmax = float(ttm.max()) + 0.25  # en uzun serinin ötesi veri değil uzatma: çizilmez
     Tf = np.linspace(0.002, tmax, 700)
     F = np.array([100 * 365 * np.expm1(cv.fwd(Tf) / 365) for cv in curves])
     Tz = np.linspace(0.05, tmax, 200)

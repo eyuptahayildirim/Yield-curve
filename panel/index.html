@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DİBS Eğri Paneli</title>
+  <link rel="stylesheet" href="/panel/style.css">
+</head>
+<body>
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">₺</div>
+      <div><div class="brand-name">DİBS Eğri</div><div class="brand-sub" id="ver">panel</div></div>
+    </div>
+    <nav id="nav">
+      <div class="nav-group">Sonuçlar</div>
+      <a data-v="genel"><span>◎</span>Genel bakış</a>
+      <a data-v="egri"><span>∿</span>Eğri ve bulut</a>
+      <a data-v="rc"><span>⇅</span>Rich / cheap</a>
+      <a data-v="likit"><span>◌</span>Likit olmayan</a>
+      <a data-v="ppk"><span>⌁</span>PPK</a>
+      <a data-v="fiyat"><span>₺</span>Fiyat kaynakları</a>
+      <a data-v="kalite"><span>✓</span>Veri kalitesi</a>
+      <div class="nav-group">Girdiler</div>
+      <a data-v="kagitlar"><span>≡</span>Kâğıt listesi</a>
+      <a data-v="olaylar"><span>◆</span>Olaylar</a>
+      <a data-v="ayarlar"><span>⚙</span>Ayarlar</a>
+      <div class="nav-group">Sistem</div>
+      <a data-v="calistir"><span>▶</span>Çalıştır ve log</a>
+      <a data-v="ciktilar"><span>⤓</span>Çıktılar</a>
+    </nav>
+    <div class="side-foot" id="sideFoot"></div>
+  </aside>
+  <main>
+    <header class="top">
+      <div class="top-title">
+        <h1 id="title">Genel bakış</h1>
+        <div class="sub" id="sub"></div>
+      </div>
+      <div class="top-actions">
+        <span class="pill" id="jobPill">Hazır</span>
+        <select id="jobSel" title="Çalıştırılacak iş"></select>
+        <button class="btn primary" id="runBtn">▶ Çalıştır</button>
+      </div>
+    </header>
+    <div id="banner"></div>
+    <section id="view"></section>
+  </main>
+  <div id="toasts"></div>
+  <script src="/panel/vendor/chart.umd.js"></script>
+  <script src="/panel/app.js"></script>
+</body>
+</html>

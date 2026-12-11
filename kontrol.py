@@ -316,7 +316,10 @@ def run_bloomberg(rep: Report, today):
                                 resolve_template, waterfall_summary)
     from dibs_curve.bbg import resolve_ids
     from dibs_curve.universe import load_universe, universe_source
+    from dibs_curve.ayarlar import apply_overrides
     from settings import CFG
+
+    apply_overrides(CFG)
 
     section("2) Bloomberg bağlantısı ve evren")
     src = universe_source()
@@ -487,7 +490,10 @@ def run_csv(rep: Report, folder: Path):
     import pandas as pd
 
     from dibs_curve.data import load_anchor_csv, load_quotes_csv, load_static_csv
+    from dibs_curve.ayarlar import apply_overrides
     from settings import CFG
+
+    apply_overrides(CFG)
 
     section(f"2) CSV verisi ({folder})")
     try:

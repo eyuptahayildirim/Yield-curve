@@ -22,3 +22,6 @@ dist/
 
 # Kullanıcının kâğıt listesi (kurulum klasöründe tutulur)
 BOND.xlsx
+ayarlar.json
+BOND.yedek.xlsx
+Fiyat_Kontrol.eski.xlsx

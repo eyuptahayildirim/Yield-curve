@@ -21,8 +21,8 @@ CFG = Config(
     # Gecelik çıpa: TLREF (BIST TLREF endeksi), PX_LAST yüzde olarak
     anchor_ticker="BISTTREF Index",
     settle_lag_days=0,  # T+0
-    # Gösterge tahvilleri elle sabitlemek isterseniz ISIN listesi; boşsa hacme göre otomatik
-    benchmark_isins=[],
+    # Gösterge tahviller (ISIN): 2 yıl, 5 yıl, 10 yıl. Boş liste = hacme göre otomatik (1 yıldan uzunlar)
+    benchmark_isins=["TRT130928T38", "TRT160431T35", "TRT050935T13"],
     signal_source="pc",
     carry_horizon_days=30,
     # Bireysel stopaj varsayımı: %0 uygulaması 31.12.2026'ya kadar alınan DİBS'ler için geçerli.

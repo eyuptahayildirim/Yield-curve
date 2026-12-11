@@ -20,7 +20,7 @@ from .config import Config, fill_template
 
 STATIC_FIELDS = [
     "NAME", "ID_ISIN", "CPN", "CPN_FREQ", "CPN_TYP", "MATURITY", "ISSUE_DT",
-    "AMT_OUTSTANDING", "INFLATION_LINKED_INDICATOR", "FLOATER", "SECURITY_TYP",
+    "AMT_OUTSTANDING", "INFLATION_LINKED_INDICATOR", "FLOATER", "SECURITY_TYP", "CRNCY",
 ]
 QUOTE_FIELDS = ["PX_BID", "PX_ASK", "PX_LAST", "PX_MID", "PX_VOLUME"]
 
@@ -348,6 +348,7 @@ def fetch_static(client: BloombergClient, isins: list[str], cfg: Config) -> pd.D
         "issue_date": _date_col(raw, "ISSUE_DT"),
         "kind": raw.apply(_classify, axis=1),
         "amt_out": _num_col(raw, "AMT_OUTSTANDING"),
+        "currency": raw["CRNCY"] if "CRNCY" in raw.columns else None,
     })
     return out.reset_index(drop=True)
 

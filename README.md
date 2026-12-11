@@ -56,6 +56,7 @@ call C:\Users\KULLANICI\Anaconda3\Library\bin\conda activate
 
 | Dosya | Ne yapar | Ne zaman |
 |---|---|---|
+| **`0_Panel.bat`** | **Paneli açar (tarayıcıda): her şey buradan — bkz. bölüm 3** | **Her gün** |
 | `1_Paketleri_Kur.bat` | Eksik Python paketlerini ve blpapi'yi kurar (kurulu olanları yükseltmez) | Kurulumda paket hatası olduysa |
 | `2_Deneme_Sentetik.bat` | Bloomberg'siz deneme, `output_synthetic/` açılır | Kurulumdan sonra bir kez |
 | `3_Bloomberg_Gun_Sonu.bat` | Bloomberg'den çeker, eğriyi ve raporları üretir, `output/` açılır | Her gün |
@@ -103,22 +104,44 @@ değiştirmediğiniz dosyalar yeni sürümle güncellenir).
 
 ---
 
-## 3. Günlük kullanım
+## 3. Günlük kullanım: panel (`0_Panel.bat`)
+
+`0_Panel.bat`'a çift tıklayın; tarayıcıda panel açılır (yalnızca bu bilgisayardan erişilir, internet
+gerekmez). Siyah pencere açık kaldıkça panel çalışır; kapatınca panel de kapanır.
+
+**Her gün:**
 
 1. Bloomberg Terminal açık ve oturum açık olsun.
-2. TCMB doğrudan alım ya da Hazine geri alım duyurusu olduysa **`events.csv`**'ye ekleyin (bölüm 6).
-3. **`3_Bloomberg_Gun_Sonu.bat`** çalıştırın. `output/` klasöründe:
-   - `dibs_egri_<tarih>.xlsx` — ana rapor (sayfalar aşağıda)
-   - `dibs_egri_<tarih>.png`, `dibs_bulut_<tarih>.png`, `dibs_egri_gecmis_<tarih>.png` — grafikler
-   - `fiyat_kontrol_<tarih>.xlsx` — modelin kullandığı fiyatların kontrolü (bölüm 4)
-4. Bakılacaklar: `Özet` sayfasındaki fiyatlama eğrisi hatası (RMSE) birkaç bp olmalı, 15 bp'yi
-   aşıyorsa veriye bakın. `RichCheap` sayfası sinyaller, `LikitOlmayan` sayfası bayat serilerin
-   adil fiyatı. `BT_Kalibrasyon`'daki kapsama oranları nominale yakın olmalı.
-5. Fiyatlardan şüphelenirseniz `fiyat_kontrol_<tarih>.xlsx`'i açın ya da gün içinde
-   **`4_Fiyat_Kontrol.bat`** çalıştırın (yalnızca fiyatları çeker, eğri kurmaz, birkaç saniye).
+2. TCMB doğrudan alım ya da Hazine geri alım duyurusu olduysa **Olaylar** sayfasından ekleyin.
+3. Sağ üstten **Bloomberg: eğri + rapor (tam)** seçip **▶ Çalıştır**'a basın (gün içinde hızlı
+   güncelleme için "hızlı"). Log **Çalıştır ve log** sayfasında canlı akar; bitince sonuçlar yenilenir.
+4. Sonuçlar:
+   - **Genel bakış:** tarih, RMSE, TLREF, kısa uç bazı, sinyal sayısı, bugünkü uyum; eğri grafiği
+     (piyasa noktaları, model getirileri, Kalman %90 bandı), fiyat kaynakları, sinyaller, PPK yolu.
+   - **Eğri ve bulut:** eğri, gecelik forward ve PPK basamakları, vadeye göre belirsizlik, geçmiş.
+   - **Rich / cheap:** sıralanabilir, aranabilir tablo ve grafik; yalnızca sinyaller / iyi kotasyon filtresi.
+   - **Likit olmayan:** bugün kotasyonu olmayan ya da bayat serilerin adil fiyatı ve %90 bandı.
+   - **PPK:** ima edilen değişimler, senaryo K/Z; **PPK tarihleri ve desk senaryoları burada düzenlenir.**
+   - **Fiyat kaynakları:** her kâğıt için ISL1/BGN/BVAL son güncelleme ve fiyatı, seçilen kaynak ve neden.
+   - **Veri kalitesi:** kötü uyumlu günler, ayıklanan veri hataları, kısa uç bazının geçmişi.
+5. Excel raporu ve fiyat kontrol Excel'i **Çıktılar** sayfasından indirilir (dosyalar `output/` klasöründe).
 
-Çekilen veri `data/` klasörüne CSV olarak kaydedilir (`fiyat_secimi_<tarih>.csv` dahil). Bu
-klasör ve `output/` git'e eklenmez: Bloomberg verisini depoya koymak veri lisansı açısından sorun
+**Girdiler (panelden):**
+
+| Sayfa | Dosya | Ne |
+|---|---|---|
+| Kâğıt listesi | `BOND.xlsx` | Kimlik ekle/sil, toplu yapıştır; diğer sütunlarınız korunur, eski dosya `BOND.yedek.xlsx` |
+| Olaylar | `events.csv` | TCMB alımı, Hazine geri alımı/ihracı, rejim değişikliği |
+| PPK | ayarlar + `ppk_scenarios.csv` | PPK karar tarihleri; desk senaryoları (karar, olasılık) |
+| Ayarlar | `ayarlar.json` | Göstergeler, geçmiş gün sayısı, valör, kaynak sırası, kimlik kalıbı, TLREF tickerı, veri temizliği eşikleri, sinyal eşikleri |
+
+Panelde yapılan ayarlar `ayarlar.json`'a yazılır ve `settings.py`'nin üstüne uygulanır;
+`settings.py`'ye elle dokunmak gerekmez. Bir alanı "varsayılana dön" ile `settings.py` değerine
+geri alabilirsiniz. Değişiklikler bir sonraki çalıştırmada geçerli olur.
+
+Panel olmadan da çalışır: `3_Bloomberg_Gun_Sonu.bat`, `4_Fiyat_Kontrol.bat`, `5_Kontrol.bat` aynı
+işleri yapar. Çekilen veri `data/` klasörüne CSV olarak kaydedilir (`fiyat_secimi_<tarih>.csv` dahil).
+Bu klasör ve `output/` git'e eklenmez: Bloomberg verisini depoya koymak veri lisansı açısından sorun
 olabilir.
 
 ---
@@ -174,6 +197,26 @@ Excel'inizde başka bir biçim çalışıyorsa yalnızca B2'yi değiştirin; bü
 
 Formüller `#NAME?` gösterirse: Bloomberg sekmesi → **Refresh Workbooks**. Düzelmezse `Ctrl+H` →
 Aranan `=`, Yeni değer `=` → **Tümünü Değiştir** (formüller Excel'e yeniden yazılır, BDP tanınır).
+
+---
+
+## 4b. Veri temizliği, kısa uç ve göstergeler
+
+- **Vadesine 30 günden az kalan** seri eğriye girmez (bayat fiyatla getirisi patlar).
+- **Kaba veri hatası:** getirisi makul aralık dışında (%0–150) ya da vadece en yakın 6 serinin
+  medyanından 1500 bp'den fazla sapan fiyat o gün atılır; seri "kotasyonsuz" sayılır ve adil fiyatı
+  Likit olmayan sayfasında verilir. Gösterge de olsa eğriden 300 bp'den fazla sapan fiyat atılır.
+- **Uyum kalitesi kapısı:** eğrisi makul aralık dışına çıkan ya da fiyatlama RMSE'si 100 bp'yi aşan gün
+  "kötü" sayılır; spread istatistiğine, z-skora, backtest'e ve Kalman'a girmez. Raporun `Geçmiş_Kalite`
+  sayfası (panelde **Veri kalitesi**) kötü günleri ve o gün eğriden en çok sapan 3 seriyi gösterir.
+- **TLREF yumuşak çıpa:** Eğrinin bugünden ilk PPK'ya kadarki segmenti TLREF'e sabit değil, yumuşak
+  bağlıdır. Kısa bonolar TLREF'in kalıcı olarak altında/üstünde işlem görüyorsa (ör. TLREF %39, bonolar
+  ≈%31 gecelik eşdeğeri) eğri bonolara oturur ve fark **kısa uç bazı** olarak raporlanır. PPK basamaklarına
+  zikzak engelleyen düzgünlük önseli uygulanır (Kalman'da da).
+- **Uzun uç:** en uzun serinin vadesinden sonra forward düz tutulur; grafikler ve geçmiş tablosu orada kesilir.
+- **Göstergeler:** `settings.py > benchmark_isins` (varsayılan 2 yıl TRT130928T38, 5 yıl TRT160431T35,
+  10 yıl TRT050935T13; panelden değiştirilebilir). Boş bırakılırsa 1 yıldan uzun vadelerde hacme göre seçilir.
+- **Evren filtresi:** yalnızca TRY cinsinden ve ISIN'i TRT/TRB ile başlayan kâğıtlar eğriye girer.
 
 ---
 
@@ -338,17 +381,22 @@ kupon ve itfa kazancı stopajlı). Bankalar arası fiyatı bankalar belirlediği
 Bunlar gerçek piyasa sonuçları değil, kodun doğru çalıştığını gösteren kontrollerdir
 (`python demo_synthetic.py`).
 
-- **Kotasyonu yokmuş gibi fiyatlama (MAE):** Kalman 5,5 bp, statik model 9,5 bp, bayat fiyat
-  13,7 bp. Son kotasyonu 10 günden eski serilerde: Kalman 6,0 bp, bayat fiyat 34,8 bp.
+- **Kotasyonu yokmuş gibi fiyatlama (MAE):** Kalman 5,5 bp, statik model 10,6 bp, bayat fiyat
+  14,0 bp. Son kotasyonu 10 günden eski serilerde: Kalman 10,0 bp, bayat fiyat 43,6 bp.
+- **Likit olmayan seri fiyatı:** tahmini spread ile gerçek spread arasında korelasyon 0,82, ortalama
+  mutlak fark 7,0 bp.
 - **Bulut kalibrasyonu:** Gerçek getiri, %90 bandın içinde zamanın %93'ünde kaldı. Bugün
   kotasyonu olmayan serilerde de oran aynı. Bantlar hafif temkinli.
-- **Sinyaller:** Maliyet sonrasında yalnızca gösterge-spread kaynağı pozitif (+1,6 bp/işlem).
+- **Sinyaller:** Maliyet sonrasında yalnızca gösterge-spread kaynağı pozitif (+2,7 bp/işlem).
   Svensson tabanlı sinyaller, PPK basamaklarını göremediği için zarar ediyor.
+- **Bozuk veri testi** (gerçekte görülen iki sorun sentetik veriye eklendi: vadesine 80 gün kala
+  fiyatı donmuş, hacmi en yüksek bir bono ve TLREF'in bonoların ima ettiğinden 800 bp yüksek olması):
+  önceki sürümde 0,25 yıl sıfır faiz %85'e çıkıyor, kısa bonolar eğriden 600 bp sapıyor, Kalman
+  basamakları %41→31→35 zikzak yapıyordu. Bu sürümde bozuk fiyat 16 gün ayıklandı, sıfır faiz %52'yi
+  geçmedi, kısa bonolarda sapma 6 bp ve 1 bp, Kalman basamakları %33,8→33,3→32,9 (baz yakalandı).
 - **Olay filtresi:** Sentetik piyasada TCMB alımının etkisi birkaç günde söndüğü için SAT
   engelinin katkısı sınırlı çıktı. Gerçek veride Merkez aynı seriyi tekrar tekrar alıyorsa
   sonuç farklı olabilir; `BT_Sinyal_Kaynaklar` sayfasında `pc` ile `pc+olay` satırlarını kıyaslayın.
-- **Uzun uç:** 10 yıllık tahvilde likidite azsa eğrinin uzun ucu oynaklaşıyor. Gerçek veride bu
-  bölgedeki göstergeyi `benchmark_isins` ile elle sabitlemek faydalı olabilir.
 
 ## Bilinen sınırlamalar ve sıradaki adımlar
 

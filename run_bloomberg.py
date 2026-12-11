@@ -23,7 +23,10 @@ from dibs_curve.bbg import (BloombergClient, IdentifierError, fetch_anchor_histo
 from dibs_curve.fiyat_excel import write_price_check
 from dibs_curve.runner import run_all
 from dibs_curve.universe import load_universe, universe_source
+from dibs_curve.ayarlar import apply_overrides
 from settings import CFG, LOOKBACK_DAYS, load_optional_inputs
+
+LOOKBACK_DAYS = apply_overrides(CFG, LOOKBACK_DAYS)  # panelden (ayarlar.json) değiştirilen ayarlar
 
 
 def main():
@@ -85,7 +88,8 @@ def main():
 
     events, scenarios = load_optional_inputs()
     run_all(static, quotes, anchor if len(anchor) else None, CFG, args.out, LOOKBACK_DAYS,
-            do_backtest=not args.no_backtest, events=events, scenarios=scenarios)
+            do_backtest=not args.no_backtest, events=events, scenarios=scenarios,
+            panel_extra={"fiyat_secimi": detail})
     return 0
 
 

@@ -73,7 +73,7 @@ def scenario_sheets(hist: History, scenarios: pd.DataFrame | None) -> dict:
 def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | None, cfg: Config,
             out_dir, lookback_days: int = 250, do_backtest: bool = True, tag: str = "",
             extra_notes: list[str] | None = None, events: pd.DataFrame | None = None,
-            scenarios: pd.DataFrame | None = None) -> tuple[History, dict]:
+            scenarios: pd.DataFrame | None = None, panel_extra: dict | None = None) -> tuple[History, dict]:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     dates = [pd.Timestamp(d) for d in np.sort(quotes["date"].unique())]
@@ -99,6 +99,12 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
 
     snap, pc, fv, sv = hist.snaps[asof], hist.pc[asof], hist.fv[asof], hist.sv[asof]
     bench = [f"{b.isin} ({b.name})" for b, m in zip(snap.bonds, snap.benchmark) if m]
+    qual = A.quality_table(hist)
+    q_today = hist.quality.get(asof, {"ok": True, "neden": ""})
+    n_bad = int((qual["durum"] == "KÖTÜ").sum()) if len(qual) else 0
+    kd_today = hist.kf.get(asof)
+    basis_pc = A.short_basis_bp(pc.curve, snap.anchor_cont)
+    basis_kf = A.short_basis_bp(kd_today.state.curve, snap.anchor_cont) if kd_today is not None else np.nan
     ozet = pd.DataFrame({"değer": {
         "Tarih": str(pd.Timestamp(asof).date()),
         "Valör": str(snap.settle.date()),
@@ -109,6 +115,12 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
         "Svensson RMSE (bp)": round(sv.rmse_bp, 2),
         "Çıpa gecelik (%)": (round(100 * 365 * np.expm1(snap.anchor_cont / 365), 3)
                              if snap.anchor_cont is not None else "yok — ilk segment tahmin edildi"),
+        "Kısa uç bazı: ilk segment − TLREF (bp, fiyatlama eğrisi)": (round(basis_pc, 0) if np.isfinite(basis_pc)
+                                                                      else "-"),
+        "Kısa uç bazı (bp, Kalman)": round(basis_kf, 0) if np.isfinite(basis_kf) else "-",
+        "Bugünkü uyum": "İYİ" if q_today["ok"] else f"KÖTÜ — {q_today['neden']}",
+        "Bugün ayıklanan veri hatası": q_today.get("ayıklanan", "") or "yok",
+        "Geçmişte kötü uyumlu gün (istatistiğe girmedi)": f"{n_bad} / {len(qual)}",
         "Göstergeler": "; ".join(bench),
         "Sinyal kaynağı": cfg.signal_source,
         "Sinyal sayısı": int((rc["sinyal"] != "").sum()),
@@ -121,12 +133,13 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
 
     sheets = {"Özet": ozet, "RichCheap": rc, "LikitOlmayan": ill, "KRD_DV01": krd,
               "Eğri": ct.set_index("vade_yıl"), "Belirsizlik_Eğri": unc, **scn,
-              "Geçmiş_Eğri": ch.set_index("tarih")}
+              "Geçmiş_Eğri": ch.set_index("tarih"), "Geçmiş_Kalite": qual}
     if ev_list is not None:
         sheets["Olaylar"] = ev_list
         sheets["Olay_Birikim"] = ev_sum
     out = {"rich_cheap": rc, "illiquid": ill, "krd": krd, "curve": ct, "curve_hist": ch, "uncertainty": unc,
-           "calibration": calib, "scenarios": scn}
+           "calibration": calib, "scenarios": scn, "quality": qual, "basis_pc": basis_pc, "basis_kf": basis_kf,
+           "ozet": ozet}
 
     if do_backtest:
         print("Backtest: bir-dışarıda fiyatlama ...")
@@ -157,12 +170,24 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
         "BT_Kalibrasyon: bir gün önceden tahmin bantlarının gerçekleşen kapsama oranı (nominal ile yakın olmalı).",
         "PPK sayfaları: ima edilen değişim ± sd; senaryo dosyası varsa piyasa-ima olasılıkları, yol dağılımı ve senaryo K/Z.",
         "Olaylar: TCMB alım günü seri eğriden çıkarılır, alım sonrası SAT sinyali engellenir, REJIM sonrası spread geçmişi sıfırlanır.",
+        "Kısa uç bazı: eğrinin bugün→ilk PPK segmenti TLREF'e yumuşak bağlı; kısa bonolar TLREF'ten kalıcı farklı işlem görürse fark burada.",
+        "Geçmiş_Kalite: kötü uyumlu günler (spread istatistiği, z-skor, backtest ve Kalman'a girmedi) ve ayıklanan kaba veri hataları.",
         f"Vergi sonrası getiri yaklaşık hesaptır (stopaj %{cfg.retail_withholding_pct:g}); vergi ekibiyle teyit edin.",
     ] + (extra_notes or [])
-    write_excel(out_dir / f"dibs_egri_{pd.Timestamp(asof).date()}{tag}.xlsx", sheets, notes)
-    plot_dashboard(hist, rc, out_dir / f"dibs_egri_{pd.Timestamp(asof).date()}{tag}.png")
-    plot_curve_history(hist, out_dir / f"dibs_egri_gecmis_{pd.Timestamp(asof).date()}{tag}.png")
+    d0 = pd.Timestamp(asof).date()
+    write_excel(out_dir / f"dibs_egri_{d0}{tag}.xlsx", sheets, notes)
+    images = [f"dibs_egri_{d0}{tag}.png", f"dibs_egri_gecmis_{d0}{tag}.png"]
+    plot_dashboard(hist, rc, out_dir / images[0])
+    plot_curve_history(hist, out_dir / images[1])
     if hist.kf:
-        plot_cloud(hist, out_dir / f"dibs_bulut_{pd.Timestamp(asof).date()}{tag}.png")
+        images.append(f"dibs_bulut_{d0}{tag}.png")
+        plot_cloud(hist, out_dir / images[-1])
+    try:  # panel (0_Panel.bat) için özet
+        from . import panel_ozet as PO
+
+        PO.write(out_dir / f"panel_ozet{tag}.json",
+                 PO.build(hist, out, cfg, tag=tag, extra=panel_extra, images=images))
+    except Exception as e:  # özet yazılamasa da rapor üretilmiş olsun
+        print(f"(Panel özeti yazılamadı: {e})")
     print(f"Çıktılar: {out_dir.resolve()}")
     return hist, out

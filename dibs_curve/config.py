@@ -51,8 +51,22 @@ class Config:
 
     # ---------------------------------------------------------------- evren
     exclude_isin_prefixes: tuple = ("TRD",)  # TRD = kira sertifikaları
+    include_isin_prefixes: tuple = ("TRT", "TRB", "SYNTRT", "SYNTRB")  # yalnızca DİBS (TRT tahvil, TRB bono; SYN = sentetik deneme); () = filtre yok
+    allowed_currencies: tuple = ("TRY",)  # Bloomberg CRNCY alanı; () = filtre yok
     curve_kinds: tuple = ("FIXED", "ZERO")
-    min_days_to_maturity: int = 10
+    min_days_to_maturity: int = 30  # vadesine bundan az kalan seri eğriye girmez (bayat fiyatla getiri patlar)
+
+    # ---------------------------------------------------------------- veri temizliği (eğri öncesi)
+    yield_floor: float = 0.0  # bu aralığın dışındaki getiriler (yıllık bileşik) veri hatası sayılır
+    yield_cap: float = 1.5
+    gross_screen_bp: float = 1500.0  # vadece en yakın komşularının medyanından bu kadar sapan baskı atılır
+    screen_neighbors: int = 6
+    benchmark_gross_bp: float = 300.0  # gösterge de olsa eğriden bu kadar sapan baskı atılır
+    # Uyum kalitesi kapısı: bu eşikleri aşan gün "kötü" sayılır; spread istatistiklerine, z-skora,
+    # backtest'e ve Kalman güncellemesine girmez (Geçmiş_Kalite sayfasında listelenir)
+    fit_max_rmse_bp: float = 100.0
+    fit_max_dev_bp: float = 2500.0  # sıfır faizlerin piyasa getirilerinin medyanından en büyük sapması
+    resid_clip_bp: float = 1000.0  # spread geçmişinde bundan büyük sapmalar veri hatası sayılır
     settle_lag_days: int = 0  # T+0 = 0, T+1 = 1 (iş günü)
 
     # ---------------------------------------------------------------- kotasyon kalitesi / ağırlık
@@ -63,7 +77,7 @@ class Config:
     volume_weight: float = 0.5  # 0 = hacim ağırlığı yok
     benchmark_isins: list = field(default_factory=list)  # boşsa hacme göre otomatik
     benchmark_mult: float = 5.0  # fiyatlama eğrisinde gösterge tahvil ağırlık çarpanı
-    benchmark_buckets: tuple = (0.0, 1.0, 3.0, 6.0, 50.0)  # otomatik seçim vade dilimleri (yıl)
+    benchmark_buckets: tuple = (1.0, 3.0, 6.0, 50.0)  # otomatik seçim vade dilimleri (yıl; 1 yıldan kısa gösterge yok)
     benchmark_lookback_days: int = 20
 
     # ---------------------------------------------------------------- fiyatlama eğrisi (katman 1)
@@ -77,6 +91,10 @@ class Config:
     robust_scale_bp: float = 15.0  # Huber ölçeği (bp): bundan büyük hatalar daha az ağırlık alır
     hard_outlier_bp: float = 75.0  # bundan büyük ve aşağıdaki MAD eşiğini aşan baskılar atılır
     hard_outlier_mad_k: float = 6.0
+    # TLREF yumuşak çıpa: ilk segment (bugün -> ilk PPK) serbest; TLREF'ten sapması cezalandırılır.
+    # Kısa bonolar TLREF'ten kalıcı olarak farklı işlem görüyorsa (baz) veri kazanır, yoksa TLREF.
+    lam_anchor: float = 1e-2
+    fwd_bounds: tuple = (0.0, 1.5)  # forward'ların (sürekli bileşik) izin verilen aralığı
 
     # ---------------------------------------------------------------- adil değer eğrisi (katman 2)
     # "smooth"  : PPK basamaklarını koruyan, göstergeye ekstra ağırlık vermeyen, daha pürüzsüz eğri
@@ -142,6 +160,9 @@ class Config:
     kf_huber_k: float = 3.0  # standart inovasyon bunu aşarsa gözlem gürültüsü büyütülür
     kf_iters: int = 4  # yinelemeli EKF adımı
     kf_event_spread_bp: float = 25.0  # TCMB alımı olan seride spread'e eklenen sıçrama belirsizliği
+    kf_anchor_sd_bp: float = 500.0  # TLREF sözde gözlemi: ilk segment ≈ TLREF ± bu (zayıf; bono verisi kazanır)
+    kf_step_sd_bp: float = 300.0  # ardışık PPK basamakları arası değişim önseli (1σ)
+    kf_step2_sd_bp: float = 150.0  # basamak değişimlerinin değişimi önseli: indir-artır-indir zikzağını engeller
 
     # ---------------------------------------------------------------- PPK senaryoları
     scn_surprises_bp: tuple = (-200, -100, -50, 0, 50, 100)  # bir sonraki PPK için sürpriz ızgarası

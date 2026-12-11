@@ -131,7 +131,7 @@ Ne yapar
        zaten kurulu olan paketlere dokunmaz. Bloomberg API'yi (blpapi) kurulu değilse kurar.
     4) .bat dosyalarının kullanacağı python.exe yolunu _ortam.bat dosyasına yazar.
     5) İsterseniz sentetik (gerçek olmayan) veriyle denemeyi çalıştırır.
-    6) Klasörü dosya gezgininde açar.
+    6) Klasörü dosya gezgininde açar ve isterseniz paneli (0_Panel.bat) başlatır.
 
 Gereksinim: Python 3.9 veya üstü (Python 3.9.12 / Anaconda 2022.05 paket sürümleriyle test edildi).
 
@@ -163,6 +163,8 @@ MIGRATIONS = {
         ('    sec_template="/isin/{isin}@{pcs}",', '    sec_template="{id}@{pcs} Corp",  # BOND.xlsx kimlikleri'),
         ('    sec_template="{isin} {pcs} ISIN",', '    sec_template="{id}@{pcs} Corp",  # BOND.xlsx kimlikleri'),
         ('    excel_sec_template="{isin} {pcs} ISIN",', '    excel_sec_template="{id}@{pcs} Corp",'),
+        # göstergeler: 2 yıl TRT130928T38, 5 yıl TRT160431T35, 10 yıl TRT050935T13
+        ('    benchmark_isins=[],', '    benchmark_isins=["TRT130928T38", "TRT160431T35", "TRT050935T13"],'),
     ],
 }
 EMPTY_DIRS = ["data", "output"]
@@ -371,15 +373,20 @@ def main() -> int:
         rc = subprocess.call([sys.executable, "demo_synthetic.py"], cwd=str(target))
         say("  Deneme bitti: output_synthetic/ klasörüne bakın." if rc == 0 else "  Deneme hata verdi (yukarıya bakın).")
 
-    say("\nSıradaki adımlar (.bat dosyalarına çift tıklayın; hepsi Anaconda'yı _ortam.bat ile açar):")
-    say("  1) BOND.xlsx     -> A sütununda (A1 başlık) Bloomberg kimlikleri, ör. YN434207")
-    say("  2) settings.py   -> gerekirse sec_template / excel_sec_template (kimlik biçimi), valör")
-    say("  3) Kontrol       -> 5_Kontrol.bat — bağlantı ve veri doğru mu")
-    say("  4) Çalıştırma    -> 3_Bloomberg_Gun_Sonu.bat")
-    say("  5) Fiyat kontrol -> 4_Fiyat_Kontrol.bat (ISL1 -> BGN -> BVAL seçimini Excel'de BDP ile karşılaştırır)")
+    say("\nSıradaki adımlar:")
+    say("  0_Panel.bat'a çift tıklayın: tarayıcıda panel açılır. Kâğıt listesi (BOND.xlsx), olaylar, PPK")
+    say("  tarihleri/senaryoları ve ayarlar oradan düzenlenir; sağ üstteki Çalıştır düğmesi bütün sistemi")
+    say("  çalıştırır, sonuçlar (eğri, bulut, rich/cheap, likit olmayan fiyatlar, PPK) panelde görünür.")
+    say("  İlk kez: panelde Çalıştır > 'Kurulum ve veri kontrolü' (= 5_Kontrol.bat).")
     say("  Ayrıntılar README.md dosyasında.")
     if not a.acma:
         open_folder(target)
+    if os.name == "nt" and not a.evet and ask("\nPanel şimdi açılsın mı?", True, False):
+        try:  # kendi penceresinde; bu pencere kapanınca panel kapanmasın
+            subprocess.Popen([sys.executable, "panel.py"], cwd=str(target),
+                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+        except OSError as e:
+            say(f"  Panel açılamadı ({e}); 0_Panel.bat ile açın.")
     if not a.evet and sys.stdin and sys.stdin.isatty() and sys.platform.startswith("win"):
         try:
             input("\nKapatmak için Enter'a basın...")

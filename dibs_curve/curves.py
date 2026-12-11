@@ -2,9 +2,11 @@
 
 Katman 1 — Fiyatlama / hedge eğrisi (PricingCurve)
     Anlık forward f(t):
-      * [0, ilk PPK)                  : gecelik çıpa (TLREF) — sabit
+      * [0, ilk PPK)                  : ilk segment — TLREF'e YUMUŞAK bağlı (ceza ile); kısa bonolar
+                                        TLREF'ten kalıcı farklıysa aradaki fark "kısa uç bazı" olarak çıkar
       * PPK tarihleri arası           : sabit (basamak) — her toplantıda sıçrayabilir
-      * son bilinen PPK'dan sonra     : düğümler arası doğrusal, son düğümden sonra düz
+      * son bilinen PPK'dan sonra     : düğümler arası doğrusal; en uzun serinin vadesinden sonra düz
+                                        (veri olmayan bölgede forward uydurulmaz)
     D(t) = exp(-∫ f). Ağırlıklı en küçük kareler (getiri-bp cinsinden fiyat hatası),
     gösterge tahvillere yüksek ağırlık, basamak ve eğrilik cezası, soft-L1 sağlam kayıp.
 
@@ -138,24 +140,23 @@ class PricingCurveFitter:
         bounds = np.array([0.0] + ppk)
         sK = bounds[-1]
         max_t = max((t[-1] for t, _ in snap.block.per_bond), default=10.0)
-        knots = [sK] + [k for k in self.cfg.knot_tenors if k > sK + self.cfg.min_knot_gap_after_steps]
-        if knots[-1] < max_t - 0.5:
-            knots.append(float(np.ceil(max_t)))
+        gap = self.cfg.min_knot_gap_after_steps
+        # düğümler yalnızca verinin olduğu bölgede: en uzun serinin vadesinden sonra forward düz
+        inner = [k for k in self.cfg.knot_tenors if sK + gap < k < max_t - 0.5]
+        last = max(float(max_t), sK + gap)
+        knots = [sK] + inner + [last]
         return bounds, np.array(knots)
 
     @staticmethod
     def _n_free_steps(K: int, anchor) -> int:
-        return max(K - 1, 0) if anchor is not None else K
+        return K  # ilk segment de serbest (TLREF'e yumuşak ceza ile bağlı)
 
     def _unpack(self, x, bounds, knots, anchor):
         K = len(bounds) - 1
-        nf = self._n_free_steps(K, anchor)
-        g = x[nf:]
+        g = x[K:]
         if K == 0:  # gelecekte PPK yok: çok kısa tek bir başlangıç segmenti
-            f0 = anchor if anchor is not None else g[0]
-            return PricingCurve(np.array([0.0, 1e-9]), np.array([f0]), knots, g)
-        fs = np.concatenate([[anchor], x[:nf]]) if anchor is not None else x[:nf]
-        return PricingCurve(bounds, fs, knots, g)
+            return PricingCurve(np.array([0.0, 1e-9]), np.array([g[0]]), knots, g)
+        return PricingCurve(bounds, x[:K], knots, g)
 
     def fit(self, snap: Snapshot, init: np.ndarray | None = None, exclude: np.ndarray | None = None,
             use_benchmark_mult: bool = True) -> FitResult:
@@ -180,8 +181,11 @@ class PricingCurveFitter:
             init = np.full(n_par, y_cont)
             if anchor is not None:
                 init[:] = 0.5 * (anchor + y_cont)
+        lo, hi = getattr(cfg, "fwd_bounds", (-0.5, 3.0))
+        init = np.clip(np.asarray(init, dtype=float), lo + 1e-6, hi - 1e-6)
 
         sq_step, sq_step2, sq_curv = np.sqrt(cfg.lam_step), np.sqrt(cfg.lam_step2), np.sqrt(cfg.lam_curv)
+        sq_anchor = np.sqrt(getattr(cfg, "lam_anchor", 0.0)) if anchor is not None else 0.0
         dk = np.diff(knots)
         hub_all = np.ones(len(snap.bonds))
         for it in range(4):  # Huber IRLS + aşırı uç baskıları ayıklama
@@ -197,15 +201,20 @@ class PricingCurveFitter:
                 e = sw * (sub.price(c.df) - p_mkt) * scale
                 path = np.concatenate([c.fs, c.g[:1]])  # basamaklar + eğriye geçiş
                 pen = [sq_step * np.diff(path) * 1e4]
-                if len(path) >= 3:
-                    pen.append(sq_step2 * np.diff(path, 2) * 1e4)
+                # 2. fark (zikzak) cezası: TLREF varsa ilk segment hariç — ilk segment TLREF'e yumuşak bağlı;
+                # kısa bonolar TLREF'ten farklıysa (baz) bu ceza farkı sonraki basamaklara yaymasın
+                p2 = path[1:] if sq_anchor > 0 else path
+                if len(p2) >= 3:
+                    pen.append(sq_step2 * np.diff(p2, 2) * 1e4)
                 if len(knots) >= 3:
                     sl = np.diff(c.g) / dk
                     pen.append(sq_curv * np.diff(sl) * 1e4)
+                if sq_anchor > 0:  # ilk segment ≈ TLREF (yumuşak)
+                    pen.append(np.array([sq_anchor * (c.fs[0] - anchor) * 1e4]))
                 return np.concatenate([e] + pen)
 
             sol = least_squares(resid, init, method="trf", loss="linear",
-                                bounds=(-0.5, 3.0), x_scale=0.05, max_nfev=2000)
+                                bounds=(lo, hi), x_scale=0.05, max_nfev=2000)
             init = sol.x
             curve = self._unpack(sol.x, bounds, knots, anchor)
             p_all = snap.block.price(curve.df)
@@ -214,7 +223,8 @@ class PricingCurveFitter:
             e_used = err[used]
             mad = 1.4826 * np.median(np.abs(e_used - np.median(e_used))) if len(e_used) > 3 else np.inf
             thr = max(cfg.hard_outlier_bp, cfg.hard_outlier_mad_k * mad)
-            drop = used & (np.abs(np.nan_to_num(err)) > thr) & ~snap.benchmark
+            gross = np.abs(np.nan_to_num(err)) > getattr(cfg, "benchmark_gross_bp", np.inf)
+            drop = used & (np.abs(np.nan_to_num(err)) > thr) & (~snap.benchmark | gross)
             new_hub = np.where(np.isfinite(err), np.minimum(1.0, cfg.robust_scale_bp / np.maximum(np.abs(err), 1e-9)), 1.0)
             if it == 3 or (not drop.any() and np.allclose(new_hub[used], hub_all[used], atol=0.05)):
                 break

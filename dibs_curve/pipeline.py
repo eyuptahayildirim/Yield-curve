@@ -28,6 +28,7 @@ class History:
     events: EventCalendar | None = None
     amt_out_mn: dict = field(default_factory=dict)
     kalman: KalmanCurve | None = None
+    quality: dict = field(default_factory=dict)  # date -> {ok, neden, rmse, ayıklanan, en_kötü}
 
     def panel(self, col: str) -> pd.DataFrame:
         return self.long.pivot(index="date", columns="isin", values=col).sort_index()
@@ -54,6 +55,39 @@ def _bench_from_vol(vol_row: pd.Series, bonds, asof, cfg: Config) -> set:
         if best:
             out.add(best)
     return out
+
+
+def fit_quality(snap: Snapshot, fit: FitResult, cfg: Config, check_rmse: bool = True) -> tuple:
+    """Uyum kalitesi kapısı: (iyi mi, neden). Kötü gün spread istatistiklerine ve Kalman'a girmez.
+    Kontroller: eğri sayısal mı, sıfır faizler makul aralıkta mı, piyasa getirilerinden aşırı sapıyor mu,
+    (fiyatlama eğrisinde) RMSE eşiği. Adil değer eğrisi bilerek pürüzsüz olduğundan RMSE'ye bakılmaz."""
+    used = fit.used & snap.has_quote
+    if used.sum() < 4:
+        return False, "çok az seri"
+    ttm = np.array([(b.maturity - snap.settle).days / 365.0 for b in snap.bonds])
+    T = np.linspace(0.05, max(float(ttm[used].max()), 0.2), 40)
+    z = fit.curve.zero_annual(T)
+    if not np.all(np.isfinite(z)):
+        return False, "eğri sayısal değil"
+    if z.min() < cfg.yield_floor - 1e-9 or z.max() > cfg.yield_cap:
+        return False, f"sıfır faiz %{100 * z.min():.0f}–%{100 * z.max():.0f}, makul aralık dışında"
+    ym = float(np.nanmedian(snap.y_mid[used]))
+    dev = float(np.max(np.abs(z - ym)) * 1e4)
+    if dev > cfg.fit_max_dev_bp:
+        return False, f"eğri piyasa getirilerinin medyanından {dev:.0f} bp sapıyor"
+    if check_rmse and fit.rmse_bp > cfg.fit_max_rmse_bp:
+        return False, f"RMSE {fit.rmse_bp:.0f} bp"
+    return True, ""
+
+
+def _quality_row(snap: Snapshot, pc: FitResult, ok: bool, why: str) -> dict:
+    err = np.where(np.isfinite(pc.err_bp), pc.err_bp, 0.0)
+    worst = np.argsort(-np.abs(err))[:3]
+    scr = np.where(snap.screened)[0] if snap.screened is not None else []
+    return {"ok": ok, "neden": why, "rmse_bp": pc.rmse_bp, "kullanılan": int((pc.used & snap.has_quote).sum()),
+            "ayıklanan": ", ".join(f"{snap.bonds[i].isin} (%{100 * snap.screened_y[i]:.1f})" for i in scr),
+            "en_kötü": ", ".join(f"{snap.bonds[i].isin} ({pc.err_bp[i]:+.0f} bp)" for i in worst
+                                 if np.isfinite(pc.err_bp[i]))}
 
 
 def fair_value_fitter(cfg: Config):
@@ -110,10 +144,17 @@ def run_history(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame
         pc = pcf.fit(snap, init=prev_pc, exclude=ex)
         fv = fvf.fit(snap, init=prev_fv, exclude=ex)
         sv = svf.fit(snap, init=prev_sv, exclude=ex)
-        prev_pc, prev_fv, prev_sv = pc.params, fv.params, sv.params
+        ok_pc, why_pc = fit_quality(snap, pc, cfg)
+        ok_fv, why_fv = fit_quality(snap, fv, cfg, check_rmse=False)
+        fit_ok = ok_pc and ok_fv
+        why = "; ".join(x for x in (why_pc and f"fiyatlama: {why_pc}", why_fv and f"adil değer: {why_fv}") if x)
+        hist.quality[d] = _quality_row(snap, pc, fit_ok, why)
+        if fit_ok:  # kötü günün parametreleri ertesi güne başlangıç olmasın
+            prev_pc, prev_fv = pc.params, fv.params
+        prev_sv = sv.params
         hist.snaps[d], hist.pc[d], hist.fv[d], hist.sv[d] = snap, pc, fv, sv
         kd = None
-        if kfc is not None:
+        if kfc is not None and fit_ok:  # kötü günde Kalman güncellenmez (durum sonraki iyi güne taşınır)
             try:
                 kd = kfc.step(kf_state, snap, pc, cal)
                 kf_state = kd.state
@@ -137,12 +178,12 @@ def run_history(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame
         k_loos = kd.loo_sd_bp if kd else nan
         for i, b in enumerate(snap.bonds):
             rows.append((d, b.isin, snap.y_mid[i], pc.y_model[i], fv.y_model[i], sv.y_model[i], snap.ba_bp[i],
-                         bool(snap.good[i]), bool(snap.has_quote[i]), bool(snap.benchmark[i]),
+                         bool(snap.good[i]) and fit_ok, bool(snap.has_quote[i]), bool(snap.benchmark[i]),
                          bool(pc.used[i]), snap.dmod[i], snap.dirty_mid[i], snap.clean_mid[i],
                          (b.maturity - snap.settle).days / 365.0, bool(snap.event_excl[i]),
                          bool(snap.auction_obs[i]), snap.free_float[i],
                          k_curve[i], k_fair[i], k_sdc[i], k_sdf[i], k_spr[i], k_inn[i], k_inns[i], k_loo[i], k_loos[i],
-                         k_perm[i], k_dev[i], k_devs[i]))
+                         k_perm[i], k_dev[i], k_devs[i], fit_ok))
         if verbose and (k % 25 == 0 or k == len(dates) - 1):
             print(f"  {pd.Timestamp(d).date()}  tahvil={snap.has_quote.sum():3d}  "
                   f"RMSE fiyatlama={pc.rmse_bp:5.1f}bp  adil değer={fv.rmse_bp:5.1f}bp  "
@@ -154,5 +195,10 @@ def run_history(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame
                                             "event_excl", "auction_obs", "free_float",
                                             "y_kf", "y_kf_fair", "kf_sd_curve_bp", "kf_sd_fair_bp", "kf_spread_bp",
                                             "kf_innov_bp", "kf_innov_sd_bp", "kf_loo_bp", "kf_loo_sd_bp",
-                                            "kf_perm_bp", "kf_dev_bp", "kf_dev_sd_bp"])
+                                            "kf_perm_bp", "kf_dev_bp", "kf_dev_sd_bp", "fit_ok"])
+    if verbose and hist.quality:
+        bad = [d for d, qq in hist.quality.items() if not qq["ok"]]
+        n_scr = sum(1 for qq in hist.quality.values() if qq["ayıklanan"])
+        print(f"  Uyum kalitesi: {len(hist.quality)} gün, {len(bad)} kötü gün (spread istatistiklerine girmedi), "
+              f"{n_scr} günde kaba veri hatası ayıklandı — ayrıntı: Geçmiş_Kalite sayfası")
     return hist

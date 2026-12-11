@@ -8,6 +8,9 @@ Durum vektörü  x = [θ, μ, d]
 Ölçüm (kotasyonu olan her seri i için)
     y_i = Y_i(θ) + μ_i + d_i + ε_i ,   ε_i ~ N(0, r_i²),   r_i = max(makas/2, taban)
 Sözde ölçüm (her gösterge b için):  μ_b + d_b = 0 ± kf_bench_sd_bp   -> eğri göstergelerden geçer
+Sözde ölçüm (TLREF):  ilk segment = TLREF ± kf_anchor_sd_bp (zayıf; kısa bonolar baz gösterirse veri kazanır)
+Sözde ölçüm (basamaklar):  ardışık PPK basamak farkı 0 ± kf_step_sd_bp, farkların farkı 0 ± kf_step2_sd_bp
+                           (indir-artır-indir zikzağını engeller; statik eğrideki cezaların karşılığı)
 
 Geçiş (bir günden ötekine)
     θ_bugün = A θ_dün + η     A: takvim tutarlı eşleme (aynı takvim gününün forward'u değişmez
@@ -81,12 +84,31 @@ class KalmanCurve:
     # ------------------------------------------------------------------ yapı
     def _locations(self, bounds: np.ndarray, knots: np.ndarray, anchor) -> np.ndarray:
         K = len(bounds) - 1
-        if K == 0:
-            steps = np.array([])
-        else:
-            mids = 0.5 * (bounds[:-1] + bounds[1:])
-            steps = mids[1:] if anchor is not None else mids
+        steps = 0.5 * (bounds[:-1] + bounds[1:]) if K > 0 else np.array([])
         return np.concatenate([steps, knots])
+
+    def _prior_rows(self, bounds, anchor, p):
+        """TLREF ve basamak düzgünlüğü sözde gözlemleri: (H satırları, z, R) — θ'da doğrusal."""
+        cfg = self.cfg
+        K = len(bounds) - 1
+        rows, z, r = [], [], []
+        if K > 0 and anchor is not None and getattr(cfg, "kf_anchor_sd_bp", 0) > 0:
+            h = np.zeros(p)
+            h[0] = 1.0
+            rows.append(h), z.append(anchor), r.append((cfg.kf_anchor_sd_bp / 1e4) ** 2)
+        if K > 0:
+            path = np.arange(K + 1)  # basamaklar + eğriye geçiş (ilk düğüm)
+            for j in range(K):
+                h = np.zeros(p)
+                h[path[j + 1]], h[path[j]] = 1.0, -1.0
+                rows.append(h), z.append(0.0), r.append((cfg.kf_step_sd_bp / 1e4) ** 2)
+            for j in range(K - 1):
+                h = np.zeros(p)
+                h[path[j + 2]], h[path[j + 1]], h[path[j]] = 1.0, -2.0, 1.0
+                rows.append(h), z.append(0.0), r.append((cfg.kf_step2_sd_bp / 1e4) ** 2)
+        if not rows:
+            return np.zeros((0, p)), np.zeros(0), np.zeros(0)
+        return np.array(rows), np.array(z), np.array(r)
 
     def _corr(self, loc: np.ndarray) -> np.ndarray:
         return np.exp(-np.abs(loc[:, None] - loc[None, :]) / self.cfg.kf_corr_len_years)
@@ -235,7 +257,9 @@ class KalmanCurve:
         y_obs = snap.y_mid[obs]
         two = np.isfinite(snap.ba_bp[obs])
         r = np.where(two, np.maximum(snap.ba_bp[obs] / 2, cfg.kf_obs_floor_bp), cfg.kf_last_only_bp) / 1e4
-        R = np.concatenate([r ** 2, np.full(n_b, (cfg.kf_bench_sd_bp / 1e4) ** 2)])
+        Hp, zp, Rp = self._prior_rows(bounds, anchor, p)
+        n_p = len(zp)
+        R = np.concatenate([r ** 2, np.full(n_b, (cfg.kf_bench_sd_bp / 1e4) ** 2), Rp])
 
         def h_and_H(x):
             th, sp = x[:p], x[p:]
@@ -243,17 +267,18 @@ class KalmanCurve:
             c = self._curve(th, bounds, knots, anchor)
             y_all = self._yields(snap, c)
             J_all = self._jac_theta(snap, th, bounds, knots, anchor, y_all)
-            n = n_o + n_b
+            n = n_o + n_b + n_p
             H = np.zeros((n, n_x))
             H[:n_o, :p] = J_all[obs]
             H[np.arange(n_o), p + obs] = 1.0
             H[np.arange(n_o), p + m + obs] = 1.0
             H[n_o + np.arange(n_b), p + bench] = 1.0
             H[n_o + np.arange(n_b), p + m + bench] = 1.0
-            hx = np.concatenate([y_all[obs] + tot[obs], tot[bench]])
+            H[n_o + n_b:, :p] = Hp
+            hx = np.concatenate([y_all[obs] + tot[obs], tot[bench], Hp @ th])
             return hx, H, y_all, J_all, c
 
-        z = np.concatenate([y_obs, np.zeros(n_b)])
+        z = np.concatenate([y_obs, np.zeros(n_b), zp])
         x = x_pred.copy()
         hx, H, _, _, _ = h_and_H(x)
         # güncelleme öncesi inovasyon -> Huber ile aşırı uçların gürültüsünü büyüt

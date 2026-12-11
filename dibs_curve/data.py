@@ -39,8 +39,15 @@ def load_anchor_csv(path) -> pd.DataFrame:
 
 def make_bonds(static: pd.DataFrame, cfg: Config) -> list[Bond]:
     bonds = []
+    inc = tuple(getattr(cfg, "include_isin_prefixes", ()) or ())
+    ccys = tuple(getattr(cfg, "allowed_currencies", ()) or ())
     for r in static.itertuples(index=False):
         if any(str(r.isin).startswith(p) for p in cfg.exclude_isin_prefixes):
+            continue
+        if inc and not str(r.isin).startswith(inc):  # yalnızca DİBS (TRT/TRB)
+            continue
+        ccy = getattr(r, "currency", None)
+        if ccys and isinstance(ccy, str) and ccy.strip() and ccy.strip().upper() not in ccys:
             continue
         bonds.append(Bond(isin=r.isin, name=str(getattr(r, "name", r.isin)), maturity=r.maturity,
                           coupon=float(r.coupon), freq=int(r.freq), kind=str(r.kind),
@@ -100,6 +107,8 @@ class Snapshot:
     event_excl: np.ndarray | None = None  # bugün olay nedeniyle eğriden çıkarılacak seriler
     free_float: np.ndarray | None = None  # serbest dolaşım oranı (0-1)
     auction_obs: np.ndarray | None = None  # fiyatı ihale sonucundan gelen seriler
+    screened: np.ndarray | None = None  # kaba veri hatası diye ayıklanan baskılar
+    screened_y: np.ndarray | None = None  # ayıklananların ham getirisi (rapor için)
 
     @property
     def isins(self) -> list[str]:
@@ -166,6 +175,30 @@ def build_snapshot(bonds_all: list[Bond], quotes_day: pd.DataFrame, date, cfg: C
             y_bid[i] = yield_from_price(t, a, bid[i] + acc[i], y_mid[i])
             y_ask[i] = yield_from_price(t, a, ask[i] + acc[i], y_mid[i])
     ba_bp = (y_bid - y_ask) * 1e4
+
+    # kaba veri hatası ayıklama: makul aralık dışı getiri ya da vadece en yakın komşulardan aşırı sapma
+    # (vadesine yaklaşan bayat fiyatlı bono, yanlış birimde fiyat...). Ayıklanan seri bugün "kotasyonsuz"
+    # sayılır; model onu eğri + spread geçmişinden fiyatlar.
+    screened = np.zeros(n, dtype=bool)
+    screened_y = np.full(n, np.nan)
+    ok = np.isfinite(y_mid)
+    screened |= ok & ((y_mid < cfg.yield_floor) | (y_mid > cfg.yield_cap))
+    ttm = np.array([(b.maturity - settle).days / 365.0 for b in bonds])
+    cand = np.where(ok & ~screened)[0]
+    k_nb = int(getattr(cfg, "screen_neighbors", 6))
+    if len(cand) > k_nb:
+        for i in cand:
+            others = cand[cand != i]
+            nb = others[np.argsort(np.abs(ttm[others] - ttm[i]))[:k_nb]]
+            ref = np.median(y_mid[nb])
+            if abs(y_mid[i] - ref) * 1e4 > cfg.gross_screen_bp:
+                screened[i] = True
+    if screened.any():
+        screened_y[screened] = y_mid[screened]
+        for arr in (y_mid, y_bid, y_ask, dmod, clean_mid, dirty_mid, ba_bp):
+            arr[screened] = np.nan
+        two_sided = two_sided & ~screened
+
     has_quote = np.isfinite(y_mid)
     good = two_sided & has_quote & (ba_bp <= cfg.max_ba_bp_good)
 
@@ -206,4 +239,4 @@ def build_snapshot(bonds_all: list[Bond], quotes_day: pd.DataFrame, date, cfg: C
                     clean_mid=clean_mid, dirty_mid=dirty_mid, y_mid=y_mid, y_bid=y_bid, y_ask=y_ask,
                     ba_bp=ba_bp, dmod=dmod, volume=vol, has_quote=has_quote, good=good, benchmark=bench,
                     weight=w, anchor_cont=anchor_cont, event_excl=excl, free_float=ff,
-                    auction_obs=auction_obs)
+                    auction_obs=auction_obs, screened=screened, screened_y=screened_y)
