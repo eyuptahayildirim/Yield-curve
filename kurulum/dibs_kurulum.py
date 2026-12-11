@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""DİBS getiri eğrisi — TEK DOSYALIK KURULUM  (sürüm 0.3.3, üretim 2026-12-11)
+"""DİBS getiri eğrisi — TEK DOSYALIK KURULUM  (sürüm 0.3.4, üretim 2026-12-11)
 
 Çalıştırma
     Windows + Anaconda: yanındaki Kurulumu_Baslat.bat dosyasına çift tıklayın (Anaconda'yı
@@ -41,18 +41,24 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 BUILT = "2026-12-11"
 PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
 # Önceki sürümlerin bu dosyalarının özetleri: sizinki bunlardan biriyle aynıysa (hiç
 # değiştirmediyseniz) yeni sürümle güncellenir; değiştirdiyseniz korunur.
 SHIPPED_HASHES: dict = {
-    'settings.py': ['80b8616c0b1bd2686b87d0a8504071a71eca31a0e9f1524bea245a8ca99f4cee', '8315b4e9b5b0605e02ff671142d76b7c9167695b6df6390fe5d6416eb0daa8c3', 'e7a28be0df8638576fa14e80a3bd8b6b5cc4ba246f252cc6fbebaf9ce9213e31'],
+    'settings.py': ['80b8616c0b1bd2686b87d0a8504071a71eca31a0e9f1524bea245a8ca99f4cee', '8315b4e9b5b0605e02ff671142d76b7c9167695b6df6390fe5d6416eb0daa8c3', '90309285914ae211ba99e3e6de6a3edf3a662ca8798cdbbd9a8d15274f43ad98', 'e7a28be0df8638576fa14e80a3bd8b6b5cc4ba246f252cc6fbebaf9ce9213e31'],
     'universe.csv': ['09fee36fe90678322ca5c8ce880a191f27564600fe6725514f1f11452edcf5d1'],
     'events.csv': ['0a2b0a056428994767fbdf324c47307fbb440d83bcc645a93408a715dbbc8e64'],
     'ppk_scenarios.csv': ['776cce824f2e3d23eda3df6103c68e9125210a1523159bd0268afebf51a214d7'],
 }
 OBSOLETE = ["4_Bloomberg_Canli.bat"]  # eski sürümlerden kalan, artık kullanılmayan dosyalar
+# Korunan (sizin değiştirdiğiniz) dosyalarda yapılan dar güncellemeler: (aranan satır, yerine)
+MIGRATIONS = {
+    "settings.py": [
+        ("    anchor_ticker=None,", '    anchor_ticker="BISTTREF Index",  # TLREF (kurulum güncellemesiyle yazıldı)'),
+    ],
+}
 EMPTY_DIRS = ["data", "output"]
 BLPAPI_INDEX = "https://blpapi.bloomberg.com/repository/releases/python/simple/"
 
@@ -256,7 +262,10 @@ FILES['README.md'] = (
     '     gibi diğer formatları kendisi dener, çalışanı kullanır ve ekrana\n'
     '     `NOT: ... sec_template="..." yazın` diye yazar; o zaman buraya onu yazın.\n'
     '   - `price_sources` — fiyat kaynağı sırası, varsayılan `("ISL1", "BGN", "BVAL")` (bkz. bölüm 4).\n'
-    "   - `anchor_ticker` — TLREF'in Bloomberg tickerı (Terminal'de doğrulayın).\n"
+    '   - `anchor_ticker` — gecelik çıpa, varsayılan `"BISTTREF Index"` (BIST TLREF).\n'
+    "   - `excel_sec_template` — fiyat kontrol Excel'indeki BDP kimlik kalıbı, varsayılan\n"
+    '     `"{isin} {pcs} ISIN"` (`=BDP("TRB100227T13 BGN ISIN";"PX_LAST")` gibi). Excel\'de B2 hücresinden\n'
+    "     de değiştirilebilir. Python'un kullandığı `sec_template`'ten bağımsızdır.\n"
     "   - `settle_lag_days` — valör; `5_Kontrol.bat` Bloomberg'le aynı değilse doğru değeri söyler.\n"
     '3. **`5_Kontrol.bat`** çalıştırın. `HATA` satırı kalmayana kadar düzeltin (bölüm 5).\n'
     '\n'
@@ -284,7 +293,7 @@ FILES['README.md'] = (
     '\n'
     '## 4. Fiyatlar nasıl seçiliyor: ISL1 → BGN → BVAL\n'
     '\n'
-    'Her seri için, Excel\'deki `=BDP("/isin/<ISIN>@<KAYNAK>";"PX_LAST")` mantığıyla:\n'
+    'Her seri için, Excel\'deki `=BDP("<ISIN> <KAYNAK> ISIN";"PX_LAST")` mantığıyla:\n'
     '\n'
     "1. **ISL1**'in `LAST_UPDATE_DT`'si **bugün** ve `PX_LAST`'ı doluysa → ISL1 fiyatı.\n"
     "2. Değilse **BGN**'in `LAST_UPDATE_DT`'si bugün ve `PX_LAST`'ı doluysa → BGN fiyatı.\n"
@@ -314,7 +323,7 @@ FILES['README.md'] = (
     '| Sütunlar | İçerik |\n'
     '|---|---|\n'
     '| ISIN, Ad | Seri |\n'
-    '| ISL1 / BGN / BVAL: son güncelleme, PX_LAST, PX_MID | Canlı `BDP` formülleri |\n'
+    "| ISL1 / BGN / BVAL: kimlik, son güncelleme, PX_LAST, PX_MID | Kimlik B2'deki kalıptan (ör. `TRT061228T16 BGN ISIN`); diğerleri canlı `BDP` formülleri |\n"
     "| Excel'in seçimi: kaynak, fiyat, fiyat tarihi | Yukarıdaki kural, Excel formülüyle (`EĞER`/`BUGÜN`) |\n"
     "| Python'un seçimi: kaynak, fiyat, fiyat tarihi | Programın çektiği ve modelde kullandığı değerler |\n"
     '| fark, durum | `AYNI` (yeşil) / `BAYAT`, `YOK` (sarı) / `KAYNAK FARKLI`, `FİYAT FARKLI` (kırmızı) |\n'
@@ -327,8 +336,12 @@ FILES['README.md'] = (
     "istediğiniz ISIN'leri yazıp elle kontrol edebilirsiniz. `settings.py`'de `sec_template`'i\n"
     'değiştirirseniz şablonu yeniden üretin: `python fiyat_kontrol.py --sablon --uzerine-yaz`.\n'
     '\n'
-    'Formüller `#NAME?` gösterirse: Bloomberg sekmesi → **Refresh Workbooks**. Düzelmezse `Ctrl+H` ile\n'
-    '`=` karakterini `=` ile değiştirin (formüller yeniden girilir).\n'
+    "**Kimlik biçimi (B2 hücresi):** Bütün BDP formülleri kimliği B2'deki kalıptan kurar, varsayılan\n"
+    '`{isin} {pcs} ISIN`. Her kaynağın "kimlik" sütununda oluşan metin görünür. Excel\'inizde başka bir\n'
+    "biçim çalışıyorsa yalnızca B2'yi değiştirin (ör. `/isin/{isin}@{pcs}`); bütün sayfa ona göre çeker.\n"
+    '\n'
+    'Formüller `#NAME?` gösterirse: Bloomberg sekmesi → **Refresh Workbooks**. Düzelmezse `Ctrl+H` →\n'
+    "Aranan `=`, Yeni değer `=` → **Tümünü Değiştir** (formüller Excel'e yeniden yazılır, BDP tanınır).\n"
     '\n'
     '---\n'
     '\n'
@@ -754,7 +767,7 @@ FILES['demo_synthetic.py'] = (
 
 FILES['dibs_curve/__init__.py'] = (
     '"""DİBS getiri eğrisi — trading odaklı, iki katmanlı model."""\n'
-    '__version__ = "0.3.3"\n'
+    '__version__ = "0.3.4"\n'
 )
 
 FILES['dibs_curve/analytics.py'] = (
@@ -2171,6 +2184,8 @@ FILES['dibs_curve/config.py'] = (
     '    # bbg.resolve_template bilinen diğer formatları dener.\n'
     '    sec_template: str = "/isin/{isin}@{pcs}"\n'
     '    sec_template_no_pcs: str = "/isin/{isin}"\n'
+    "    # Fiyat kontrol Excel'indeki BDP formüllerinin kimlik kalıbı (Excel'de B2 hücresi; oradan da değişir)\n"
+    '    excel_sec_template: str = "{isin} {pcs} ISIN"\n'
     "    # Fiyat kaynağı sırası (şelale). Her seri için sırayla bakılır: kaynağın LAST_UPDATE_DT'si\n"
     "    # BUGÜN ve PX_LAST'ı doluysa o kaynak alınır; hiçbiri bugün güncellenmemişse SONUNCU\n"
     '    # kaynak (BVAL) tarihine bakılmadan alınır.\n'
@@ -2184,7 +2199,7 @@ FILES['dibs_curve/config.py'] = (
     '    price_field: str = "last"\n'
     "    # Gecelik çıpa faizi (ör. TLREF) için Bloomberg tickerı — Terminal'de doğrulayın.\n"
     '    # None ise eğrinin ilk segmenti de veriden tahmin edilir.\n'
-    '    anchor_ticker: str | None = None\n'
+    '    anchor_ticker: str | None = "BISTTREF Index"\n'
     '    anchor_field: str = "PX_LAST"\n'
     '\n'
     '    # ---------------------------------------------------------------- evren\n'
@@ -3058,8 +3073,8 @@ FILES['dibs_curve/fiyat_excel.py'] = (
     '    c += 2\n'
     '    src_cols = {}\n'
     '    for pcs in sources:\n'
-    '        src_cols[pcs] = (c, c + 1, c + 2)  # (güncelleme, PX_LAST, PX_MID)\n'
-    '        c += 3\n'
+    '        src_cols[pcs] = (c + 1, c + 2, c + 3)  # (güncelleme, PX_LAST, PX_MID); c = kimlik sütunu\n'
+    '        c += 4\n'
     '    COL["kaynak"], COL["fiyat"], COL["tarih"] = c, c + 1, c + 2\n'
     '    c += 3\n'
     '    if with_py:\n'
@@ -3067,42 +3082,54 @@ FILES['dibs_curve/fiyat_excel.py'] = (
     '        c += 5\n'
     '    ncol = c - 1\n'
     '\n'
+    '    kim_col = {pcs: src_cols[pcs][0] - 1 for pcs in sources}  # kaynak başına Bloomberg kimliği sütunu\n'
+    '    excel_tpl = getattr(cfg, "excel_sec_template", None) or cfg.sec_template\n'
+    '\n'
     '    # ---- üst bilgi\n'
     '    rule = " -> ".join(f"{p} (bugün güncellendiyse)" for p in sources[:-1]) + f" -> {sources[-1]}"\n'
     '    ws["A1"], ws["A1"].font = "Bugün", bold\n'
     '    ws["B1"] = "=TODAY()"\n'
     '    ws["B1"].number_format = DATE_FMT\n'
     '    ws["C1"] = f"Kural: {rule}. Fiyat = seçilen kaynağın PX_LAST\'ı (kaynak PX_LAST vermiyorsa PX_MID)."\n'
-    '    ws["A2"], ws["A2"].font = "Python verisi", bold\n'
+    '    # Bloomberg kimlik kalıbı: tek hücre; değiştirilirse bütün formüller ona göre çeker\n'
+    '    ws["A2"], ws["A2"].font = "Kimlik biçimi", bold\n'
+    '    ws["B2"] = excel_tpl\n'
+    '    ws["B2"].font = Font(bold=True, color="1F4E79")\n'
+    '    ws["B2"].fill = PatternFill("solid", fgColor="FFFF99")\n'
+    '    ws["C2"] = ("<- Bloomberg kimliği bu kalıpla kurulur: {isin} = A sütunu, {pcs} = kaynak (ISL1/BGN/BVAL). "\n'
+    '                "Excel\'inizde başka biçim çalışıyorsa yalnızca B2\'yi değiştirin (ör. /isin/{isin}@{pcs} ya da "\n'
+    '                "{isin}@{pcs} Govt).")\n'
+    '    ws["A3"], ws["A3"].font = "Python verisi", bold\n'
     '    if with_py:\n'
-    '        ws["B2"] = (run_time or dt.datetime.now()).strftime("%d.%m.%Y %H:%M")\n'
-    '        ws["C2"] = ("Python sütunları bu saatte çekildi. Excel\'i aynı gün açın; arada ISL1\'de işlem olduysa "\n'
-    '                    "küçük fiyat farkı normaldir. #NAME? görürseniz Bloomberg sekmesi > Refresh Workbooks.")\n'
+    '        ws["B3"] = (run_time or dt.datetime.now()).strftime("%d.%m.%Y %H:%M")\n'
+    '        ws["C3"] = ("Python sütunları bu saatte çekildi. Excel\'i aynı gün açın; arada ISL1\'de işlem olduysa "\n'
+    '                    "küçük fiyat farkı normaldir. #NAME? görürseniz Açıklama sayfasına bakın.")\n'
     '    else:\n'
-    '        ws["B2"] = "yok (şablon)"\n'
-    '        ws["C2"] = ("A sütununa ISIN yazın/yapıştırın; diğer sütunlar Bloomberg\'den dolar. #NAME? görürseniz "\n'
-    '                    "Bloomberg sekmesi > Refresh Workbooks.")\n'
+    '        ws["B3"] = "yok (şablon)"\n'
+    '        ws["C3"] = ("A sütununa ISIN yazın/yapıştırın; diğer sütunlar Bloomberg\'den dolar. #NAME? görürseniz "\n'
+    '                    "Açıklama sayfasına bakın.")\n'
     '\n'
-    '    # ---- başlıklar (3: grup, 4: alan)\n'
-    '    hdr = 4\n'
+    '    # ---- başlıklar (4: grup, 5: alan)\n'
+    '    grp, hdr = 4, 5\n'
     '    for pcs, (cu, cp, cm) in src_cols.items():\n'
-    '        ws.cell(3, cu, pcs).font = bold\n'
-    '        ws.merge_cells(start_row=3, start_column=cu, end_row=3, end_column=cm)\n'
+    '        ws.cell(grp, kim_col[pcs], pcs).font = bold\n'
+    '        ws.merge_cells(start_row=grp, start_column=kim_col[pcs], end_row=grp, end_column=cm)\n'
+    '        ws.cell(hdr, kim_col[pcs], "kimlik")\n'
     '        ws.cell(hdr, cu, "son güncelleme")\n'
     '        ws.cell(hdr, cp, "PX_LAST")\n'
     '        ws.cell(hdr, cm, "PX_MID")\n'
-    '    ws.cell(3, COL["kaynak"], "Excel\'in seçimi").font = bold\n'
-    '    ws.merge_cells(start_row=3, start_column=COL["kaynak"], end_row=3, end_column=COL["tarih"])\n'
+    '    ws.cell(grp, COL["kaynak"], "Excel\'in seçimi").font = bold\n'
+    '    ws.merge_cells(start_row=grp, start_column=COL["kaynak"], end_row=grp, end_column=COL["tarih"])\n'
     '    ws.cell(hdr, COL["isin"], "ISIN")\n'
     '    ws.cell(hdr, COL["ad"], "Ad")\n'
     '    ws.cell(hdr, COL["kaynak"], "kaynak")\n'
     '    ws.cell(hdr, COL["fiyat"], "fiyat")\n'
     '    ws.cell(hdr, COL["tarih"], "fiyat tarihi")\n'
     '    if with_py:\n'
-    '        ws.cell(3, COL["py_kaynak"], "Python\'un seçimi").font = bold\n'
-    '        ws.merge_cells(start_row=3, start_column=COL["py_kaynak"], end_row=3, end_column=COL["py_tarih"])\n'
-    '        ws.cell(3, COL["fark"], "Karşılaştırma").font = bold\n'
-    '        ws.merge_cells(start_row=3, start_column=COL["fark"], end_row=3, end_column=COL["durum"])\n'
+    '        ws.cell(grp, COL["py_kaynak"], "Python\'un seçimi").font = bold\n'
+    '        ws.merge_cells(start_row=grp, start_column=COL["py_kaynak"], end_row=grp, end_column=COL["py_tarih"])\n'
+    '        ws.cell(grp, COL["fark"], "Karşılaştırma").font = bold\n'
+    '        ws.merge_cells(start_row=grp, start_column=COL["fark"], end_row=grp, end_column=COL["durum"])\n'
     '        ws.cell(hdr, COL["py_kaynak"], "kaynak")\n'
     '        ws.cell(hdr, COL["py_fiyat"], "fiyat")\n'
     '        ws.cell(hdr, COL["py_tarih"], "fiyat tarihi")\n'
@@ -3112,7 +3139,7 @@ FILES['dibs_curve/fiyat_excel.py'] = (
     '        cell = ws.cell(hdr, j)\n'
     '        cell.font, cell.fill = bold, head_fill\n'
     '        cell.alignment = Alignment(horizontal="center", wrap_text=True)\n'
-    '        ws.cell(3, j).alignment = Alignment(horizontal="center")\n'
+    '        ws.cell(grp, j).alignment = Alignment(horizontal="center")\n'
     '\n'
     '    # ---- satırlar\n'
     '    py = detail.set_index("isin") if with_py else None\n'
@@ -3122,13 +3149,15 @@ FILES['dibs_curve/fiyat_excel.py'] = (
     '        r = hdr + 1 + k\n'
     '        A = f"$A{r}"\n'
     '        ws.cell(r, COL["isin"], isins[k] if k < len(isins) else None)\n'
-    '        sec_static = excel_sec_expr(cfg.sec_template, A, cfg.static_source or sources[0])\n'
-    '        ws.cell(r, COL["ad"], f\'=IF({A}="","",BDP({sec_static},"NAME"))\')\n'
     '        for pcs, (cu, cp, cm) in src_cols.items():\n'
-    '            sec = excel_sec_expr(cfg.sec_template, A, pcs)\n'
+    '            # kimlik hücresi: B2\'deki kalıptan, ör. "TRT061228T16 BGN ISIN"\n'
+    '            ws.cell(r, kim_col[pcs], f\'=IF({A}="","",SUBSTITUTE(SUBSTITUTE($B$2,"{{isin}}",{A}),"{{pcs}}","{pcs}"))\')\n'
+    '            sec = f"{_col(kim_col[pcs])}{r}"\n'
     '            ws.cell(r, cu, f\'=IF({A}="","",BDP({sec},"LAST_UPDATE_DT"))\').number_format = DATE_FMT\n'
     '            ws.cell(r, cp, f\'=IF({A}="","",BDP({sec},"PX_LAST"))\').number_format = PRICE_FMT\n'
     '            ws.cell(r, cm, f\'=IF({A}="","",BDP({sec},"PX_MID"))\').number_format = PRICE_FMT\n'
+    '        st = cfg.static_source if cfg.static_source in kim_col else sources[0]\n'
+    '        ws.cell(r, COL["ad"], f\'=IF({A}="","",BDP({_col(kim_col[st])}{r},"NAME"))\')\n'
     '\n'
     '        def has(pcs):  # kaynağın fiyatı var mı (PX_LAST ya da PX_MID)\n'
     '            _, cp, cm = src_cols[pcs]\n'
@@ -3193,12 +3222,13 @@ FILES['dibs_curve/fiyat_excel.py'] = (
     '    ws.conditional_formatting.add(f"{K}{hdr + 1}:{K}{last_row}",\n'
     '                                  FormulaRule(formula=[f\'{K}{hdr + 1}="BAYAT"\'], font=Font(color="C65911", bold=True)))\n'
     '\n'
-    '    widths = {COL["isin"]: 15, COL["ad"]: 24}\n'
+    '    widths = {COL["isin"]: 15, COL["ad"]: 24, **{kim_col[p_]: 22 for p_ in sources}}\n'
     '    for j in range(1, ncol + 1):\n'
     '        ws.column_dimensions[_col(j)].width = widths.get(j, 13)\n'
     '    ws.column_dimensions[_col(COL["durum"] if with_py else COL["tarih"])].width = 16\n'
     '    ws.freeze_panes = ws.cell(hdr + 1, 3)\n'
     '    ws.row_dimensions[hdr].height = 30\n'
+    '    ws.column_dimensions["B"].width = max(ws.column_dimensions["B"].width or 0, 24)\n'
     '\n'
     "    # ---- Python'un kaynak bazında gördükleri\n"
     '    if with_py:\n'
@@ -3235,13 +3265,16 @@ FILES['dibs_curve/fiyat_excel.py'] = (
     '        "bugünkü eğriye girmez; model adil fiyatlarını eğri + spread geçmişinden hesaplar (dibs_egri raporu,",\n'
     '        "LikitOlmayan sayfası). Eski fiyatları ve tarihleri satırdaki kaynak sütunlarında görünür;",\n'
     '        f"{sources[-1]} hücresindeki \'#N/A ...\' metni neden boş olduğunu söyler (ör. Field Not Applicable).",\n'
-    '        f"Bloomberg kimliği: {cfg.sec_template!r} (settings.py > sec_template). Örnek: "\n'
-    '        f"{cfg.sec_template.format(isin=\'TRB100227T13\', pcs=sources[0])}",\n'
+    '        f"Bloomberg kimliği: B2 hücresindeki kalıp ({excel_tpl!r}; settings.py > excel_sec_template). Örnek: "\n'
+    '        f"{excel_tpl.format(isin=\'TRB100227T13\', pcs=sources[0])}",\n'
     '        "",\n'
     '        "Kullanım",\n'
     '        "1) Bu dosyayı Bloomberg Terminal\'in açık olduğu bilgisayarda Excel ile açın.",\n'
     '        "2) Formüller kendiliğinden dolmazsa: Bloomberg sekmesi > Refresh Workbooks (ya da Ctrl+Alt+F9).",\n'
-    '        "   Hâlâ #NAME? görüyorsanız Ctrl+H ile \'=\' karakterini \'=\' ile değiştirin (formüller yeniden girilir).",\n'
+    '        "   Hâlâ #NAME? görüyorsanız: Ctrl+H (Bul ve Değiştir) > Aranan: =  Yeni değer: =  > Tümünü Değiştir.",\n'
+    '        "   Bu, bütün formülleri Excel\'e yeniden yazdırır; Bloomberg eklentisi BDP\'yi tanır ve veri gelir.",\n'
+    '        "   Kimlikler B2\'deki kalıpla kurulur (her kaynak için \'kimlik\' sütununda görünür). Bir kaynak hiç",\n'
+    '        "   gelmiyorsa o sütundaki kimliği Terminal\'de deneyin; Excel\'inizde çalışan biçimi B2\'ye yazın.",\n'
     '        "3) Şablonda A sütununa ISIN yazın/yapıştırın; satır formülleri aşağıya kopyalanabilir.",\n'
     '        "4) Python\'un çıktısında son sütun \'durum\': AYNI = Python ile Excel aynı kaynağı ve fiyatı seçti.",\n'
     '        "   KAYNAK FARKLI / FİYAT FARKLI satırlarını kontrol edin (gün içinde fiyat değiştiyse fark normal).",\n'
@@ -4761,17 +4794,22 @@ FILES['fiyat_kontrol.py'] = (
     'TEMPLATE_EXTRA_ROWS = 300\n'
     '\n'
     '\n'
+    'LAYOUT_MARK = "Kimlik biçimi"  # yeni düzende A2; kimlik kalıbı B2\'de\n'
+    '\n'
+    '\n'
     'def _existing_template(path: Path):\n'
-    '    """Var olan şablondaki ISIN\'ler ve C5 formülü (biçim kontrolü için)."""\n'
+    '    """Var olan şablondaki ISIN\'ler ve düzeni güncel mi (B2\'de kimlik kalıbı olan düzen)."""\n'
     '    from openpyxl import load_workbook\n'
     '\n'
     '    ws = load_workbook(path)["Fiyat_Kontrol"]\n'
-    '    isins = [str(r[0]).strip() for r in ws.iter_rows(min_row=5, max_col=1, values_only=True) if r[0]]\n'
-    '    return isins, str(ws["C5"].value or "")\n'
+    '    current = ws["A2"].value == LAYOUT_MARK\n'
+    '    start = 6 if current else 5\n'
+    '    isins = [str(r[0]).strip() for r in ws.iter_rows(min_row=start, max_col=1, values_only=True) if r[0]]\n'
+    '    return isins, current\n'
     '\n'
     '\n'
     'def write_template(force: bool = False) -> int:\n'
-    '    from dibs_curve.fiyat_excel import excel_sec_expr, write_price_check\n'
+    '    from dibs_curve.fiyat_excel import write_price_check\n'
     '    from settings import CFG, load_universe\n'
     '\n'
     '    try:\n'
@@ -4780,20 +4818,19 @@ FILES['fiyat_kontrol.py'] = (
     '        isins = []\n'
     '    if TEMPLATE_FILE.exists() and not force:\n'
     '        try:\n'
-    '            old_isins, c5 = _existing_template(TEMPLATE_FILE)\n'
+    '            old_isins, current = _existing_template(TEMPLATE_FILE)\n'
     '        except Exception:\n'
     '            print(f"{TEMPLATE_FILE.name} okunamadı; dokunulmadı.")\n'
     '            return 0\n'
-    '        expected = excel_sec_expr(CFG.sec_template, "$A5", (CFG.sources() or [CFG.static_source])[0])\n'
-    '        if expected in c5:\n'
+    '        if current:\n'
     '            print(f"{TEMPLATE_FILE.name} güncel; dokunulmadı (yeniden üretmek için --uzerine-yaz).")\n'
     '            return 0\n'
-    "        # kimlik formatı değişmiş: sizin ISIN'leriniz korunarak yeniden üretilir, eskisi yedeklenir\n"
+    "        # eski düzen: sizin ISIN'leriniz korunarak yeni düzende yeniden üretilir, eskisi yedeklenir\n"
     '        backup = TEMPLATE_FILE.with_name("Fiyat_Kontrol.eski.xlsx")\n'
     '        TEMPLATE_FILE.replace(backup)\n'
     '        isins = old_isins\n'
-    '        print(f"{TEMPLATE_FILE.name} eski kimlik formatıyla yazılmıştı; {len(isins)} ISIN korunarak yeniden "\n'
-    '              f"üretildi (eskisi: {backup.name}).")\n'
+    '        print(f"{TEMPLATE_FILE.name} eski düzendeydi; {len(isins)} ISIN korunarak yeniden üretildi "\n'
+    '              f"(eskisi: {backup.name}).")\n'
     '    write_price_check(TEMPLATE_FILE, isins, CFG, detail=None, extra_rows=TEMPLATE_EXTRA_ROWS)\n'
     '    print(f"Şablon yazıldı: {TEMPLATE_FILE}  ({len(isins)} ISIN, {TEMPLATE_EXTRA_ROWS} boş satır)")\n'
     '    return 0\n'
@@ -5596,13 +5633,16 @@ FILES['settings.py'] = (
     '    # diğer formatları ("{isin}@{pcs} Govt", "{isin} {pcs} ISIN" ...) kendisi dener, çalışanı kullanır\n'
     '    # ve ekrana yazar; o zaman buraya onu yazın.\n'
     '    sec_template="/isin/{isin}@{pcs}",\n'
+    '    # Fiyat kontrol Excel\'indeki BDP formüllerinin kimlik kalıbı: =BDP("TRB100227T13 BGN ISIN";"PX_LAST")\n'
+    "    # gibi. Excel'de B2 hücresinden de değiştirilebilir.\n"
+    '    excel_sec_template="{isin} {pcs} ISIN",\n'
     "    # Fiyat kaynağı sırası: her seri için ISL1'in LAST_UPDATE_DT'si bugünse ISL1, değilse BGN'nin\n"
     "    # LAST_UPDATE_DT'si bugünse BGN, o da değilse BVAL. Fiyat = seçilen kaynağın PX_LAST'ı.\n"
     '    price_sources=("ISL1", "BGN", "BVAL"),\n'
     '    static_source="BGN",  # kupon/vade gibi sabit bilgilerin çekildiği kaynak\n'
     '    price_field="last",  # modelin fiyatı: seçilen kaynağın PX_LAST\'ı ("mid" = alış-satış ortası)\n'
-    "    # Gecelik çıpa (TLREF) tickerı — Terminal'de doğrulayıp yazın. None = ilk segment tahmin edilir.\n"
-    '    anchor_ticker=None,\n'
+    '    # Gecelik çıpa: TLREF (BIST TLREF endeksi), PX_LAST yüzde olarak\n'
+    '    anchor_ticker="BISTTREF Index",\n'
     '    settle_lag_days=0,  # T+0\n'
     '    # Gösterge tahvilleri elle sabitlemek isterseniz ISIN listesi; boşsa hacme göre otomatik\n'
     '    benchmark_isins=[],\n'
@@ -5806,6 +5846,12 @@ FILES['tools/build_installer.py'] = (
     '# değiştirmediyseniz) yeni sürümle güncellenir; değiştirdiyseniz korunur.\n'
     'SHIPPED_HASHES: dict = __HASHES__\n'
     'OBSOLETE = ["4_Bloomberg_Canli.bat"]  # eski sürümlerden kalan, artık kullanılmayan dosyalar\n'
+    '# Korunan (sizin değiştirdiğiniz) dosyalarda yapılan dar güncellemeler: (aranan satır, yerine)\n'
+    'MIGRATIONS = {\n'
+    '    "settings.py": [\n'
+    '        ("    anchor_ticker=None,", \'    anchor_ticker="BISTTREF Index",  # TLREF (kurulum güncellemesiyle yazıldı)\'),\n'
+    '    ],\n'
+    '}\n'
     'EMPTY_DIRS = ["data", "output"]\n'
     'BLPAPI_INDEX = "https://blpapi.bloomberg.com/repository/releases/python/simple/"\n'
     '\n'
@@ -5836,8 +5882,8 @@ FILES['tools/build_installer.py'] = (
     '    return ans[0] in ("e", "y")\n'
     '\n'
     '\n'
-    'def write_files(target: Path) -> tuple[int, list[str], list[str]]:\n'
-    '    written, kept, updated = 0, [], []\n'
+    'def write_files(target: Path) -> tuple:\n'
+    '    written, kept, updated, migrated = 0, [], [], []\n'
     '    for rel, content in FILES.items():\n'
     '        path = target / rel\n'
     '        path.parent.mkdir(parents=True, exist_ok=True)\n'
@@ -5850,6 +5896,14 @@ FILES['tools/build_installer.py'] = (
     '                with open(path.with_name(path.name + ".yeni"), "w", encoding="utf-8", newline="") as f:\n'
     '                    f.write(content)\n'
     '                kept.append(rel)\n'
+    '                new_old = old\n'
+    '                for a, b in MIGRATIONS.get(rel, []):\n'
+    '                    if a + "\\n" in new_old or a + "\\r\\n" in new_old:\n'
+    '                        new_old = new_old.replace(a, b, 1)\n'
+    '                        migrated.append(f"{rel}: {b.strip().split(\'  #\')[0]}")\n'
+    '                if new_old != old:\n'
+    '                    with open(path, "w", encoding="utf-8", newline="") as f:\n'
+    '                        f.write(new_old)\n'
     '                continue\n'
     '            updated.append(rel)  # hiç değiştirilmemiş eski sürüm: güncellenir\n'
     '        with open(path, "w", encoding="utf-8", newline="") as f:\n'
@@ -5862,7 +5916,7 @@ FILES['tools/build_installer.py'] = (
     '            (target / rel).unlink()\n'
     '        except OSError:\n'
     '            pass\n'
-    '    return written, kept, updated\n'
+    '    return written, kept, updated, migrated\n'
     '\n'
     '\n'
     'def pip_install(args: list[str], cwd: Path) -> bool:\n'
@@ -5947,12 +6001,14 @@ FILES['tools/build_installer.py'] = (
     '    update = target.exists() and any(target.iterdir())\n'
     '    say(f"\\nKlasör: {target}" + ("  (var olan kurulum güncellenecek)" if update else ""))\n'
     '\n'
-    '    written, kept, updated = write_files(target)\n'
+    '    written, kept, updated, migrated = write_files(target)\n'
     '    say(f"  {written} dosya yazıldı; data/ ve output/ klasörleri hazır.")\n'
     '    for rel in kept:\n'
     '        say(f"  {rel} sizin sürümünüz korundu; yeni şablon {rel}.yeni olarak kondu.")\n'
     '    for rel in updated:\n'
     '        say(f"  {rel} değiştirilmemişti; yeni sürümle güncellendi.")\n'
+    '    for m in migrated:\n'
+    '        say(f"  {m} olarak güncellendi (dosyanızın geri kalanına dokunulmadı).")\n'
     '\n'
     '    if os.name == "nt":\n'
     '        py = fill_python_path(target, sys.executable)\n'
@@ -6004,7 +6060,7 @@ FILES['tools/build_installer.py'] = (
     '\n'
     '    say("\\nSıradaki adımlar (.bat dosyalarına çift tıklayın; hepsi Anaconda\'yı _ortam.bat ile açar):")\n'
     '    say("  1) universe.csv  -> her satıra bir DİBS ISIN\'i (Not Defteri ya da Excel)")\n'
-    '    say("  2) settings.py   -> sec_template (Excel\'deki BDP formatı), anchor_ticker (TLREF), valör")\n'
+    '    say("  2) settings.py   -> gerekirse sec_template / excel_sec_template (kimlik biçimi), valör")\n'
     '    say("  3) Kontrol       -> 5_Kontrol.bat — bağlantı ve veri doğru mu")\n'
     '    say("  4) Çalıştırma    -> 3_Bloomberg_Gun_Sonu.bat")\n'
     '    say("  5) Fiyat kontrol -> 4_Fiyat_Kontrol.bat (ISL1 -> BGN -> BVAL seçimini Excel\'de BDP ile karşılaştırır)")\n'
@@ -6079,8 +6135,8 @@ def ask(question: str, default: bool, auto: bool) -> bool:
     return ans[0] in ("e", "y")
 
 
-def write_files(target: Path) -> tuple[int, list[str], list[str]]:
-    written, kept, updated = 0, [], []
+def write_files(target: Path) -> tuple:
+    written, kept, updated, migrated = 0, [], [], []
     for rel, content in FILES.items():
         path = target / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -6093,6 +6149,14 @@ def write_files(target: Path) -> tuple[int, list[str], list[str]]:
                 with open(path.with_name(path.name + ".yeni"), "w", encoding="utf-8", newline="") as f:
                     f.write(content)
                 kept.append(rel)
+                new_old = old
+                for a, b in MIGRATIONS.get(rel, []):
+                    if a + "\n" in new_old or a + "\r\n" in new_old:
+                        new_old = new_old.replace(a, b, 1)
+                        migrated.append(f"{rel}: {b.strip().split('  #')[0]}")
+                if new_old != old:
+                    with open(path, "w", encoding="utf-8", newline="") as f:
+                        f.write(new_old)
                 continue
             updated.append(rel)  # hiç değiştirilmemiş eski sürüm: güncellenir
         with open(path, "w", encoding="utf-8", newline="") as f:
@@ -6105,7 +6169,7 @@ def write_files(target: Path) -> tuple[int, list[str], list[str]]:
             (target / rel).unlink()
         except OSError:
             pass
-    return written, kept, updated
+    return written, kept, updated, migrated
 
 
 def pip_install(args: list[str], cwd: Path) -> bool:
@@ -6190,12 +6254,14 @@ def main() -> int:
     update = target.exists() and any(target.iterdir())
     say(f"\nKlasör: {target}" + ("  (var olan kurulum güncellenecek)" if update else ""))
 
-    written, kept, updated = write_files(target)
+    written, kept, updated, migrated = write_files(target)
     say(f"  {written} dosya yazıldı; data/ ve output/ klasörleri hazır.")
     for rel in kept:
         say(f"  {rel} sizin sürümünüz korundu; yeni şablon {rel}.yeni olarak kondu.")
     for rel in updated:
         say(f"  {rel} değiştirilmemişti; yeni sürümle güncellendi.")
+    for m in migrated:
+        say(f"  {m} olarak güncellendi (dosyanızın geri kalanına dokunulmadı).")
 
     if os.name == "nt":
         py = fill_python_path(target, sys.executable)
@@ -6247,7 +6313,7 @@ def main() -> int:
 
     say("\nSıradaki adımlar (.bat dosyalarına çift tıklayın; hepsi Anaconda'yı _ortam.bat ile açar):")
     say("  1) universe.csv  -> her satıra bir DİBS ISIN'i (Not Defteri ya da Excel)")
-    say("  2) settings.py   -> sec_template (Excel'deki BDP formatı), anchor_ticker (TLREF), valör")
+    say("  2) settings.py   -> gerekirse sec_template / excel_sec_template (kimlik biçimi), valör")
     say("  3) Kontrol       -> 5_Kontrol.bat — bağlantı ve veri doğru mu")
     say("  4) Çalıştırma    -> 3_Bloomberg_Gun_Sonu.bat")
     say("  5) Fiyat kontrol -> 4_Fiyat_Kontrol.bat (ISL1 -> BGN -> BVAL seçimini Excel'de BDP ile karşılaştırır)")
