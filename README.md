@@ -87,9 +87,10 @@ değiştirmediğiniz dosyalar yeni sürümle güncellenir).
    kâğıtlarının tamamını koyabilirsiniz (Terminal'de `SRCH` ile listeleyip ISIN sütununu
    yapıştırın). TÜFE'li, değişken faizli ve `TRD` önekli kira sertifikaları otomatik ayrılır.
 2. **`settings.py`** (Not Defteri ile):
-   - `sec_template` — Bloomberg kimliği. Excel'de `=BDP("TRB100227T13 BGN ISIN";"PX_LAST")`
-     çalışıyorsa varsayılan `"{isin} {pcs} ISIN"` doğrudur. Başka bir format kullanıyorsanız onu yazın
-     (`5_Kontrol.bat` yanlışsa hangi formatın çalıştığını söyler).
+   - `sec_template` — Bloomberg kimliği, varsayılan `"/isin/{isin}@{pcs}"` (API'nin resmi formatı,
+     ör. `/isin/TRB100227T13@BGN`). Tanınmazsa program `"{isin}@{pcs} Govt"`, `"{isin} {pcs} ISIN"`
+     gibi diğer formatları kendisi dener, çalışanı kullanır ve ekrana
+     `NOT: ... sec_template="..." yazın` diye yazar; o zaman buraya onu yazın.
    - `price_sources` — fiyat kaynağı sırası, varsayılan `("ISL1", "BGN", "BVAL")` (bkz. bölüm 4).
    - `anchor_ticker` — TLREF'in Bloomberg tickerı (Terminal'de doğrulayın).
    - `settle_lag_days` — valör; `5_Kontrol.bat` Bloomberg'le aynı değilse doğru değeri söyler.
@@ -119,7 +120,7 @@ olabilir.
 
 ## 4. Fiyatlar nasıl seçiliyor: ISL1 → BGN → BVAL
 
-Her seri için, Excel'deki `=BDP("<ISIN> <KAYNAK> ISIN";"PX_LAST")` mantığıyla:
+Her seri için, Excel'deki `=BDP("/isin/<ISIN>@<KAYNAK>";"PX_LAST")` mantığıyla:
 
 1. **ISL1**'in `LAST_UPDATE_DT`'si **bugün** ve `PX_LAST`'ı doluysa → ISL1 fiyatı.
 2. Değilse **BGN**'in `LAST_UPDATE_DT`'si bugün ve `PX_LAST`'ı doluysa → BGN fiyatı.
@@ -161,8 +162,8 @@ Formüller `#NAME?` gösterirse: Bloomberg sekmesi → **Refresh Workbooks**. D�
 Sonuç ekrana yazılır ve `output/kontrol_<tarih>.xlsx`'e kaydedilir; her satır OK, UYARI ya da HATA.
 
 1. Python, paketler, blpapi; Anaconda paketleri sonradan pip ile değiştirilmiş mi.
-2. Bloomberg bağlantısı; `universe.csv`'deki her ISIN tanınıyor mu. Kimlik formatı
-   (`sec_template`) hiç çalışmıyorsa başka formatları dener ve çalışanı söyler.
+2. Bloomberg bağlantısı; kimlik formatı (`sec_template`) çalışıyor mu (çalışmıyorsa diğer
+   formatları dener ve çalışanı söyler); `universe.csv`'deki her ISIN tanınıyor mu.
 3. Bugünün fiyatları: kaç seri ISL1/BGN/BVAL'den geldi, hiç gelmeyen kaynak var mı, serilerin
    yarısından fazlası BVAL'e düştüyse uyarı. `fiyat_kontrol_<tarih>.xlsx` de yazılır.
 4. Her seride tür, kupon, vade, fiyat ve fiyat tarihi; bozuk ya da bayat fiyatlar. Modelin hesabı

@@ -175,6 +175,90 @@ def _sources(cfg: Config) -> list:
     return cfg.sources() or [cfg.static_source]
 
 
+def _num_col(raw: pd.DataFrame, col: str) -> pd.Series:
+    """Sütun yoksa (Bloomberg o alanı hiç döndürmediyse) NaN serisi."""
+    if col in raw.columns:
+        return pd.to_numeric(raw[col], errors="coerce")
+    return pd.Series(np.nan, index=raw.index, dtype=float)
+
+
+def _date_col(raw: pd.DataFrame, col: str) -> pd.Series:
+    if col in raw.columns:
+        return pd.to_datetime(raw[col], errors="coerce")
+    return pd.Series(pd.NaT, index=raw.index, dtype="datetime64[ns]")
+
+
+# ====================================================================== kimlik formatı
+# Bloomberg kimliği için denenecek formatlar ({pcs} = fiyat kaynağı)
+TEMPLATE_CANDIDATES = ["/isin/{isin}@{pcs}", "{isin}@{pcs} Govt", "{isin}@{pcs} Corp", "{isin} {pcs} ISIN",
+                       "{isin} {pcs} Govt"]
+PLAIN_CANDIDATES = ["/isin/{isin}", "{isin} Govt", "{isin} Corp"]
+
+
+class IdentifierError(RuntimeError):
+    """Hiçbir ISIN Bloomberg'de tanınmadı."""
+
+
+def _recognized(client, secs: list) -> int:
+    try:
+        raw = client.ref(secs, ["NAME"])
+    except Exception:
+        return 0
+    if raw.empty:
+        return 0
+    if "error" not in raw.columns:
+        return len(raw)
+    return int(raw["error"].apply(lambda e: not isinstance(e, str)).sum())
+
+
+def resolve_template(client, isins: list, cfg: Config, n_probe: int = 5, verbose: bool = True) -> dict:
+    """settings.py'deki kimlik formatı (sec_template) Bloomberg'de çalışıyor mu? Çalışmıyorsa
+    bilinen formatları dener; çalışanı bulursa bu çalışma için cfg.sec_template'e yazar.
+
+    Döner: {"template": kullanılan format ya da None, "changed": bool, "configured": ayardaki,
+            "plain_ok": fiyat kaynaksız kimlik çalışıyor mu}"""
+    sample = list(isins)[:n_probe]
+    pcs_list = []
+    for p in [cfg.static_source] + _sources(cfg):
+        if p and p not in pcs_list:
+            pcs_list.append(p)
+    configured = cfg.sec_template
+    res = {"template": None, "changed": False, "configured": configured, "plain_ok": False}
+    if not sample:
+        return res
+
+    def n_ok(tpl):
+        return _recognized(client, [tpl.format(isin=i, pcs=p) for i in sample for p in pcs_list])
+
+    if n_ok(configured) > 0:
+        res["template"] = configured
+        return res
+    for tpl in [t for t in TEMPLATE_CANDIDATES if t != configured]:
+        if n_ok(tpl) > 0:
+            cfg.sec_template = tpl
+            res.update(template=tpl, changed=True)
+            if verbose:
+                ex = tpl.format(isin=sample[0], pcs=pcs_list[0])
+                print(f"NOT: Bloomberg kimlik formatı {configured!r} tanınmadı; {tpl!r} çalışıyor (örnek: {ex}).\n"
+                      f"     Bu çalışmada o kullanıldı. Kalıcı olması için settings.py'de "
+                      f'sec_template="{tpl}" yazın.')
+            return res
+    res["plain_ok"] = any(_recognized(client, [t.format(isin=i) for i in sample]) > 0 for t in PLAIN_CANDIDATES)
+    return res
+
+
+def identifier_help(res: dict, cfg: Config) -> str:
+    """resolve_template hiçbir format bulamadığında gösterilecek açıklama."""
+    srcs = ", ".join(_sources(cfg))
+    if res.get("plain_ok"):
+        return (f"ISIN'ler Bloomberg'de tanınıyor ama fiyat kaynaklarıyla ({srcs}) birlikte hiçbir kimlik formatı "
+                "çalışmadı. Excel'de çalışan bir BDP formülünü (ör. =BDP(\"...\";\"PX_LAST\")) açıp tırnak "
+                "içindeki metni settings.py'de sec_template olarak yazın; ISIN yerine {isin}, kaynak yerine {pcs}.")
+    return ("Hiçbir ISIN Bloomberg'de tanınmadı (denenen formatlar: "
+            + ", ".join(TEMPLATE_CANDIDATES + PLAIN_CANDIDATES) + "). universe.csv'deki ISIN'leri ve "
+            "Bloomberg bağlantısını kontrol edin (5_Kontrol.bat).")
+
+
 def fetch_static(client: BloombergClient, isins: list[str], cfg: Config) -> pd.DataFrame:
     """Kupon, vade vb. Önce static_source (BGN) ile; tanınmayanlar şelaledeki diğer kaynaklarla denenir."""
     tried, found = [], set()
@@ -192,18 +276,22 @@ def fetch_static(client: BloombergClient, isins: list[str], cfg: Config) -> pd.D
         tried.append(raw)
     raw = pd.concat(tried, ignore_index=True) if tried else pd.DataFrame(columns=["isin"])
     bad = [i for i in isins if i not in set(raw["isin"])]
-    if bad:
+    if bad and len(bad) < len(isins):
         print(f"UYARI — Bloomberg'in tanımadığı {len(bad)} ISIN (kimlik şablonu: {cfg.sec_template!r}):",
               ", ".join(bad[:10]) + (" ..." if len(bad) > 10 else ""))
+    if raw.empty:
+        raise IdentifierError(f"{len(isins)} ISIN'in hiçbiri Bloomberg'de tanınmadı (kimlik şablonu: "
+                              f"{cfg.sec_template!r}, örnek: {cfg.sec_id(isins[0]) if isins else '-'}).")
+    raw = raw.reset_index(drop=True)
     out = pd.DataFrame({
         "isin": raw["isin"],
-        "name": raw.get("NAME"),
-        "coupon": pd.to_numeric(raw.get("CPN"), errors="coerce").fillna(0.0),
-        "freq": pd.to_numeric(raw.get("CPN_FREQ"), errors="coerce").fillna(0).astype(int),
-        "maturity": pd.to_datetime(raw.get("MATURITY")),
-        "issue_date": pd.to_datetime(raw.get("ISSUE_DT")),
-        "kind": raw.apply(_classify, axis=1) if len(raw) else pd.Series(dtype=object),
-        "amt_out": pd.to_numeric(raw.get("AMT_OUTSTANDING"), errors="coerce"),
+        "name": raw["NAME"] if "NAME" in raw.columns else None,
+        "coupon": _num_col(raw, "CPN").fillna(0.0),
+        "freq": _num_col(raw, "CPN_FREQ").fillna(0).astype(int),
+        "maturity": _date_col(raw, "MATURITY"),
+        "issue_date": _date_col(raw, "ISSUE_DT"),
+        "kind": raw.apply(_classify, axis=1),
+        "amt_out": _num_col(raw, "AMT_OUTSTANDING"),
     })
     return out.reset_index(drop=True)
 
@@ -324,10 +412,10 @@ def fetch_quotes_history(client: BloombergClient, isins: list[str], start, end, 
         frames.append(pd.DataFrame({
             "date": pd.to_datetime(raw["date"]).dt.normalize(),
             "isin": raw["security"].map(dict(zip(secs, isins))),
-            "bid": pd.to_numeric(raw.get("PX_BID"), errors="coerce"),
-            "ask": pd.to_numeric(raw.get("PX_ASK"), errors="coerce"),
-            "last": pd.to_numeric(raw.get("PX_LAST"), errors="coerce"),
-            "volume": pd.to_numeric(raw.get("PX_VOLUME"), errors="coerce"),
+            "bid": _num_col(raw, "PX_BID"),
+            "ask": _num_col(raw, "PX_ASK"),
+            "last": _num_col(raw, "PX_LAST"),
+            "volume": _num_col(raw, "PX_VOLUME"),
             "source": pcs, "rank": rank,
         }))
     if not frames:

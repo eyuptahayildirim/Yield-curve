@@ -7,10 +7,11 @@ CFG = Config(
     # Bloomberg bağlantısı (Terminal'in çalıştığı makinede varsayılanlar genelde doğrudur)
     bbg_host="localhost",
     bbg_port=8194,
-    # Bloomberg kimliği: Excel'de =BDP("TRB100227T13 BGN ISIN";"PX_LAST") şeklinde çalışan format.
-    # {isin} ve {pcs} (fiyat kaynağı) doldurulur. Excel'inizde başka bir format çalışıyorsa
-    # (ör. "/isin/{isin}@{pcs}") onu yazın; 5_Kontrol.bat hangi formatın çalıştığını da dener.
-    sec_template="{isin} {pcs} ISIN",
+    # Bloomberg kimliği. {isin} ve {pcs} (fiyat kaynağı) doldurulur; "/isin/{isin}@{pcs}" Bloomberg
+    # API'nin resmi formatıdır (ör. /isin/TRB100227T13@BGN). Bu format tanınmazsa program bilinen
+    # diğer formatları ("{isin}@{pcs} Govt", "{isin} {pcs} ISIN" ...) kendisi dener, çalışanı kullanır
+    # ve ekrana yazar; o zaman buraya onu yazın.
+    sec_template="/isin/{isin}@{pcs}",
     # Fiyat kaynağı sırası: her seri için ISL1'in LAST_UPDATE_DT'si bugünse ISL1, değilse BGN'nin
     # LAST_UPDATE_DT'si bugünse BGN, o da değilse BVAL. Fiyat = seçilen kaynağın PX_LAST'ı.
     price_sources=("ISL1", "BGN", "BVAL"),

@@ -58,7 +58,7 @@ def main() -> int:
     if a.sablon:
         return write_template(a.uzerine_yaz)
 
-    from dibs_curve.bbg import BloombergClient, fetch_prices_waterfall
+    from dibs_curve.bbg import BloombergClient, fetch_prices_waterfall, identifier_help, resolve_template
     from dibs_curve.fiyat_excel import write_price_check
     from settings import CFG, load_universe
 
@@ -70,6 +70,10 @@ def main() -> int:
     print(f"{len(isins)} ISIN, kaynak sırası: {' -> '.join(CFG.sources())} ...")
     client = BloombergClient(CFG.bbg_host, CFG.bbg_port)
     try:
+        res = resolve_template(client, isins, CFG)
+        if res["template"] is None:
+            print("\nHATA: " + identifier_help(res, CFG))
+            return 1
         detail = fetch_prices_waterfall(client, isins, CFG, now.date())
     finally:
         client.close()

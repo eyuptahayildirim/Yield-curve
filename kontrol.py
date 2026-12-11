@@ -36,9 +36,6 @@ sys.path.insert(0, str(ROOT))
 CHECK_FIELDS = ["NAME", "CPN", "CPN_FREQ", "CPN_TYP", "MATURITY", "ISSUE_DT", "AMT_OUTSTANDING",
                 "INFLATION_LINKED_INDICATOR", "FLOATER"]
 PRICE_EXTRA = ("YLD_YTM_MID", "INT_ACC", "SETTLE_DT")  # seçilen kaynaktan (fiyatla tutarlı olsun diye)
-# Bloomberg kimliği için denenecek formatlar (settings.py > sec_template çalışmazsa öneri için)
-TEMPLATE_CANDIDATES = ["{isin} {pcs} ISIN", "/isin/{isin}@{pcs}", "{isin}@{pcs} Govt", "{isin}@{pcs} Corp",
-                       "{isin} {pcs} Govt"]
 MAX_LAST_SOURCE_SHARE = 0.5  # serilerin yarısından fazlası sonuncu kaynaktan (BVAL) geliyorsa uyar
 
 # eşikler
@@ -304,28 +301,11 @@ def curve_fit_check(rep: Report, static, quotes_day, anchor_pct, cfg, today):
 
 
 # ====================================================================== Bloomberg modu
-def probe_templates(client, isin: str, cfg) -> list:
-    """Bir ISIN için hangi kimlik formatlarının tanındığını dener."""
-    pcs = cfg.static_source or (cfg.sources() or ["BGN"])[0]
-    cands = [cfg.sec_template] + [t for t in TEMPLATE_CANDIDATES if t != cfg.sec_template]
-    secs = {t.format(isin=isin, pcs=pcs): t for t in cands}
-    try:
-        raw = client.ref(list(secs), ["NAME"])
-    except Exception:
-        return []
-    ok = []
-    for _, r in raw.iterrows():
-        err = r.get("error") if "error" in raw.columns else None
-        if not isinstance(err, str) and r["security"] in secs:
-            ok.append(secs[r["security"]])
-    return ok
-
-
 def run_bloomberg(rep: Report, today):
     import pandas as pd
 
     from dibs_curve.bbg import BloombergClient, _classify, fetch_prices_waterfall, fetch_quotes_history
-    from dibs_curve.bbg import fetch_static
+    from dibs_curve.bbg import fetch_static, identifier_help, resolve_template
     from settings import CFG, load_universe
 
     section("2) Bloomberg bağlantısı ve evren")
@@ -346,9 +326,20 @@ def run_bloomberg(rep: Report, today):
         return {}
     sources = CFG.sources()
     rep.add("OK", "Bloomberg", f"bağlandı ({CFG.bbg_host}:{CFG.bbg_port}); fiyat kaynağı sırası: "
-                               f"{' -> '.join(sources)}; kimlik: {CFG.sec_template.format(isin=isins[0], pcs=sources[0])}")
+                               f"{' -> '.join(sources)}")
     out = {}
     try:
+        res = resolve_template(client, isins, CFG, verbose=False)
+        if res["template"] is None:
+            rep.add("HATA", "kimlik formatı", identifier_help(res, CFG))
+            return out
+        if res["changed"]:
+            rep.add("UYARI", "kimlik formatı",
+                    f"settings.py'deki sec_template ({res['configured']!r}) Bloomberg'de tanınmadı; {res['template']!r} "
+                    f"çalışıyor ve bu kontrolde o kullanıldı (örnek: {CFG.sec_id(isins[0], sources[0])}). "
+                    f'settings.py\'de sec_template="{res["template"]}" yazın.')
+        else:
+            rep.add("OK", "kimlik formatı", f"{CFG.sec_template!r} çalışıyor (örnek: {CFG.sec_id(isins[0], sources[0])})")
         secs = [CFG.sec_id(i) for i in isins]
         raw = client.ref(secs, CHECK_FIELDS)
         raw["isin"] = raw["security"].map(dict(zip(secs, isins)))
@@ -359,17 +350,6 @@ def run_bloomberg(rep: Report, today):
         if bad:
             rep.add("HATA", "ISIN", f"{len(bad)} ISIN {CFG.static_source} kaynağıyla tanınmadı: {', '.join(bad[:10])}"
                                     f"{' ...' if len(bad) > 10 else ''}.")
-            good = [i for i in isins if i not in errs]
-            probe_isin = good[0] if good else bad[0]
-            works = probe_templates(client, probe_isin, CFG)
-            if not good:
-                if works:
-                    rep.add("HATA", "kimlik formatı",
-                            f"settings.py'deki sec_template ({CFG.sec_template!r}) çalışmıyor; şu format çalışıyor: "
-                            f"{works[0]!r}. settings.py'de sec_template=\"{works[0]}\" yapın.")
-                else:
-                    rep.add("HATA", "kimlik formatı", "denenen formatların hiçbiri tanınmadı; ISIN'leri ve "
-                                                      "Excel'de çalışan BDP formatını kontrol edin.")
         else:
             rep.add("OK", "ISIN", f"hepsi tanındı ({CFG.static_source})")
 

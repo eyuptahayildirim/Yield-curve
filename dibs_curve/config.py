@@ -19,9 +19,9 @@ class Config:
     # ---------------------------------------------------------------- Bloomberg
     bbg_host: str = "localhost"
     bbg_port: int = 8194
-    # Menkul kıymet kimliği şablonu: Excel'de =BDP(...) ile çalıştığını gördüğünüz format.
-    # {isin} ve {pcs} (fiyat kaynağı) doldurulur. Örnek: "TRB100227T13 BGN ISIN".
-    sec_template: str = "{isin} {pcs} ISIN"
+    # Menkul kıymet kimliği şablonu; {isin} ve {pcs} (fiyat kaynağı) doldurulur. Çalışmazsa
+    # bbg.resolve_template bilinen diğer formatları dener.
+    sec_template: str = "/isin/{isin}@{pcs}"
     sec_template_no_pcs: str = "/isin/{isin}"
     # Fiyat kaynağı sırası (şelale). Her seri için sırayla bakılır: kaynağın LAST_UPDATE_DT'si
     # BUGÜN ve PX_LAST'ı doluysa o kaynak alınır; hiçbiri bugün güncellenmemişse SONUNCU

@@ -17,8 +17,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from dibs_curve.bbg import (BloombergClient, fetch_anchor_history, fetch_prices_waterfall, fetch_quotes_history,
-                            fetch_static, waterfall_to_quotes)
+from dibs_curve.bbg import (BloombergClient, IdentifierError, fetch_anchor_history, fetch_prices_waterfall,
+                            fetch_quotes_history, fetch_static, identifier_help, resolve_template,
+                            waterfall_to_quotes)
 from dibs_curve.fiyat_excel import write_price_check
 from dibs_curve.runner import run_all
 from settings import CFG, LOOKBACK_DAYS, load_optional_inputs, load_universe
@@ -37,7 +38,15 @@ def main():
     print(f"{len(isins)} ISIN okunuyor; fiyat kaynağı sırası: {' -> '.join(CFG.sources())} ...")
     client = BloombergClient(CFG.bbg_host, CFG.bbg_port)
     try:
-        static = fetch_static(client, isins, CFG)
+        res = resolve_template(client, isins, CFG)
+        if res["template"] is None:
+            print("\nHATA: " + identifier_help(res, CFG))
+            return 1
+        try:
+            static = fetch_static(client, isins, CFG)
+        except IdentifierError as e:
+            print(f"\nHATA: {e}\n{identifier_help(res, CFG)}")
+            return 1
         print(static["kind"].value_counts().to_string())
         end = pd.Timestamp(now.date())
         start = end - pd.Timedelta(days=int(LOOKBACK_DAYS * 1.5) + 30)
@@ -75,7 +84,10 @@ def main():
     events, scenarios = load_optional_inputs()
     run_all(static, quotes, anchor if len(anchor) else None, CFG, args.out, LOOKBACK_DAYS,
             do_backtest=not args.no_backtest, events=events, scenarios=scenarios)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    sys.exit(main())
