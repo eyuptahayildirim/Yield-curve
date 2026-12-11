@@ -53,8 +53,10 @@ function fmt(col, v) {
   if (v === null || v === undefined || v === "") return "";
   if (typeof v === "boolean") return v ? "✓" : "";
   if (typeof v === "number") {
-    if (Number.isInteger(v) && Math.abs(v) < 1e5 && !col.includes("%") && !/fiyat|alış|satış/.test(col)) return String(v);
-    return NF[digits(col)].format(v);
+    const d = digits(col);
+    if (Math.abs(v) < 0.5 * Math.pow(10, -d)) v = 0;  // "-0" görünmesin
+    if (Number.isInteger(v) && d === 0 && Math.abs(v) < 1e5) return String(v);
+    return NF[d].format(v);
   }
   return String(v);
 }
@@ -287,7 +289,7 @@ VIEWS.genel = (v) => {
     h("div", { class: "grid" },
       card("Fiyat kaynakları (bugün)", "ISL1 bugün güncellendiyse ISL1, değilse BGN, o da değilse BVAL.", oz.fiyat_sayilari ? sb : h("div", { class: "muted" }, "Bu çalıştırmada fiyat çekimi yok (sentetik/CSV).")),
       card("Sinyaller", "z-skor ve maliyet filtresinden geçen seriler.", sigs.length ? dataTable({ columns: oz.seriler.columns, rows: oz.seriler.rows.filter((r) => r[oz.seriler.columns.indexOf("sinyal")]) },
-        { cols: ["kimlik", "ad", "vadeye_yil", "gösterge_spread_avantaj_bp", "gösterge_spread_z", "sinyal"], filter: false, maxH: 260,
+        { cols: ["kimlik", "vadeye_yil", "gösterge_spread_avantaj_bp", "gösterge_spread_z", "sinyal"], filter: false, maxH: 260,
           labels: { vadeye_yil: "vade (y)", gösterge_spread_avantaj_bp: "avantaj bp", gösterge_spread_z: "z" }, render: { sinyal: sigTag },
           signColor: ["gösterge_spread_avantaj_bp"] }) : h("div", { class: "muted" }, "Bugün sinyal yok.")),
     )));

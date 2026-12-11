@@ -92,7 +92,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft
 .card h2 { margin: 0 0 4px; font-size: 15px; font-weight: 650; }
 .card .hint { color: var(--muted); font-size: 12.5px; margin-bottom: 12px; line-height: 1.45; }
 .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
-.grid { display: grid; gap: 18px; }
+.grid { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); align-content: start; }
 .g2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .g21 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
