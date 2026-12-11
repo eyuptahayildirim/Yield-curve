@@ -88,6 +88,25 @@ class BloombergClient:
             return rows
         return el.getValue()
 
+    @staticmethod
+    def _field_errors(sd) -> str | None:
+        """Alan bazında Bloomberg hataları (ör. 'PX_LAST: Field not applicable to security',
+        yetki/abonelik eksikliği). Yoksa None."""
+        try:
+            if not sd.hasElement("fieldExceptions"):
+                return None
+            fe = sd.getElement("fieldExceptions")
+            msgs = []
+            for j in range(fe.numValues()):
+                e = fe.getValueAsElement(j)
+                fid = e.getElementAsString("fieldId")
+                info = e.getElement("errorInfo")
+                msg = info.getElementAsString("message") if info.hasElement("message") else ""
+                msgs.append(f"{fid}: {msg}")
+            return "; ".join(msgs) or None
+        except Exception:
+            return None
+
     # ------------------------------------------------------------------ istekler
     def ref(self, securities: list[str], fields: list[str], overrides: dict | None = None) -> pd.DataFrame:
         """BDP karşılığı. Satır = menkul kıymet."""
@@ -113,6 +132,7 @@ class BloombergClient:
                     for f in fields:
                         if fd.hasElement(f):
                             row[f] = self._el_value(fd.getElement(f))
+                row["field_errors"] = self._field_errors(sd)
                 rows.append(row)
 
         self._run(req, handler)
@@ -317,10 +337,20 @@ def _d(x):
         return None
 
 
+STALE = "BAYAT"  # bugün güncel fiyat yok ama kaynaklarda eski fiyat var
+NONE = "YOK"  # hiçbir kaynakta fiyat yok
+
+
+def _note(r: dict) -> str:
+    fe = r.get("field_errors")
+    return f" ({fe})" if fe else ""
+
+
 def choose_source(per_source: dict, sources: list, today) -> tuple:
     """Kural (Excel'deki formülle aynı): sırayla, LAST_UPDATE_DT = bugün ve PX_LAST dolu olan ilk
-    kaynak; hiçbiri yoksa SONUNCU kaynak (tarihine bakılmaz). (kaynak, neden) döner; fiyat yoksa
-    kaynak 'YOK'."""
+    kaynak; hiçbiri yoksa SONUNCU kaynak (tarihine bakılmaz). Sonuncu kaynakta da fiyat yoksa:
+    başka kaynakta eski fiyat varsa 'BAYAT', hiç fiyat yoksa 'YOK' (ikisi de bugünkü eğriye girmez).
+    (kaynak, neden) döner."""
     today = pd.Timestamp(today).normalize()
     skipped = []
     for pcs in sources[:-1]:
@@ -330,7 +360,7 @@ def choose_source(per_source: dict, sources: list, today) -> tuple:
         if r.get("error"):
             skipped.append(f"{pcs} tanınmadı")
         elif not np.isfinite(r.get("last", np.nan)):
-            skipped.append(f"{pcs} fiyat yok")
+            skipped.append(f"{pcs} fiyat yok{_note(r)}")
         else:
             u = r.get("upd")
             skipped.append(f"{pcs} son güncelleme {u.date() if u is not None else '?'}")
@@ -339,7 +369,22 @@ def choose_source(per_source: dict, sources: list, today) -> tuple:
     why = "; ".join(skipped)
     if np.isfinite(r.get("last", np.nan)):
         return last_src, (why + "; " if why else "") + f"{last_src} kullanıldı"
-    return "YOK", (why + "; " if why else "") + f"{last_src} {'tanınmadı' if r.get('error') else 'fiyat yok'}"
+    tail = f"{last_src} {'tanınmadı' if r.get('error') else 'fiyat yok' + _note(r)}"
+    old_px = any(np.isfinite((per_source.get(p) or {}).get("last", np.nan)) for p in sources[:-1])
+    return (STALE if old_px else NONE), (why + "; " if why else "") + tail
+
+
+def last_known(per_source: dict, sources: list) -> tuple:
+    """Fiyatı olan kaynaklar içinde en son güncelleneni: (kaynak, fiyat, tarih) ya da (None, nan, None)."""
+    best = (None, np.nan, None)
+    for pcs in sources:
+        r = per_source.get(pcs) or {}
+        if not np.isfinite(r.get("last", np.nan)):
+            continue
+        u = r.get("upd")
+        if best[0] is None or (u is not None and (best[2] is None or u > best[2])):
+            best = (pcs, r["last"], u)
+    return best
 
 
 def fetch_prices_waterfall(client: BloombergClient, isins: list[str], cfg: Config, today=None,
@@ -347,7 +392,9 @@ def fetch_prices_waterfall(client: BloombergClient, isins: list[str], cfg: Confi
     """BDP ile bugünün fiyatı, kaynak şelalesiyle (ISL1 -> BGN -> BVAL).
 
     Satır = ISIN. Sütunlar: her kaynak için <K>_güncelleme, <K>_fiyat, <K>_alış, <K>_satış; seçilen
-    kaynak, fiyat (PX_LAST), alış, satış, hacim, fiyat_tarihi, neden ve istenen ek alanlar."""
+    kaynak, fiyat (PX_LAST), alış, satış, hacim, fiyat_tarihi, son bilinen fiyat/tarih/kaynak, neden
+    ve istenen ek alanlar. kaynak = 'BAYAT' / 'YOK' ise seri bugünkü eğriye girmez; model onu geçmiş
+    fiyatlarından ve eğriden fiyatlar (rapordaki LikitOlmayan sayfası)."""
     today = pd.Timestamp(today or dt.date.today()).normalize()
     sources = _sources(cfg)
     fields = PRICE_FIELDS + [f for f in extra_fields if f not in PRICE_FIELDS]
@@ -359,9 +406,10 @@ def fetch_prices_waterfall(client: BloombergClient, isins: list[str], cfg: Confi
         if k is None:
             continue
         err = r.get("error") if "error" in raw.columns else None
+        fe = r.get("field_errors") if "field_errors" in raw.columns else None
         rec = {"error": err if isinstance(err, str) else None, "last": _f(r.get("PX_LAST")),
                "bid": _f(r.get("PX_BID")), "ask": _f(r.get("PX_ASK")), "volume": _f(r.get("PX_VOLUME")),
-               "upd": _d(r.get("LAST_UPDATE_DT"))}
+               "upd": _d(r.get("LAST_UPDATE_DT")), "field_errors": fe if isinstance(fe, str) else None}
         for f in extra_fields:
             rec[f] = r.get(f)
         data[k[0]][k[1]] = rec
@@ -379,18 +427,61 @@ def fetch_prices_waterfall(client: BloombergClient, isins: list[str], cfg: Confi
             row[f"{pcs}_satış"] = r.get("ask", np.nan)
         c = ps.get(src) or {}
         u = c.get("upd")
+        lk_src, lk_px, lk_upd = last_known(ps, sources)
         row.update({"kaynak": src, "fiyat": c.get("last", np.nan), "alış": c.get("bid", np.nan),
                     "satış": c.get("ask", np.nan), "hacim": c.get("volume", np.nan),
-                    "fiyat_tarihi": u.date() if u is not None else None, "neden": why})
+                    "fiyat_tarihi": u.date() if u is not None else None,
+                    "son_bilinen_kaynak": lk_src, "son_bilinen_fiyat": lk_px,
+                    "son_bilinen_tarih": lk_upd.date() if lk_upd is not None else None, "neden": why})
         for f in extra_fields:
             row[f] = c.get(f)
         rows.append(row)
     return pd.DataFrame(rows)
 
 
+AUTH_WORDS = ("auth", "entitle", "subscri", "permission", "privilege", "not allowed", "restricted")
+
+
+def waterfall_summary(detail: pd.DataFrame, cfg: Config) -> list:
+    """fetch_prices_waterfall sonucunu okunur satırlara çevirir: [(düzey, metin), ...]
+    düzey: 'BİLGİ' / 'UYARI'."""
+    sources = _sources(cfg)
+    out = []
+    if detail is None or not len(detail):
+        return out
+    counts = detail["kaynak"].value_counts()
+    order = [x for x in sources + [STALE, NONE] if x in counts.index]
+    out.append(("BİLGİ", "Seçilen kaynaklar: " + ", ".join(f"{k}: {counts[k]}" for k in order)))
+    st = detail[detail["kaynak"] == STALE]
+    if len(st):
+        dates = pd.to_datetime(st["son_bilinen_tarih"], errors="coerce").dropna()
+        rng = (f" Son fiyatları {dates.min().strftime('%d.%m.%Y')} - {dates.max().strftime('%d.%m.%Y')} tarihli."
+               if len(dates) else "")
+        names = ", ".join(f"{r.isin} ({pd.Timestamp(r.son_bilinen_tarih).strftime('%d.%m') if r.son_bilinen_tarih else '?'})"
+                          for r in st.head(12).itertuples())
+        out.append(("UYARI", f"{len(st)} seride bugün güncel fiyat yok (BAYAT): {'/'.join(sources[:-1])} bugün "
+                             f"güncellenmemiş, {sources[-1]} fiyatı da yok.{rng} Bu seriler bugünkü eğriye girmez; "
+                             f"model adil fiyatlarını eğri + spread geçmişinden hesaplar (dibs_egri raporu, "
+                             f"LikitOlmayan sayfası). Seriler: {names}{' ...' if len(st) > 12 else ''}"))
+    no = detail[detail["kaynak"] == NONE]
+    if len(no):
+        out.append(("UYARI", f"{len(no)} seride hiçbir kaynakta fiyat yok: {', '.join(no['isin'][:12])}"
+                             f"{' ...' if len(no) > 12 else ''} (vadesi dolmuş ya da yanlış ISIN olabilir)"))
+    # sonuncu kaynak (BVAL) neden boş? Bloomberg'in alan hatası mesajları
+    last = sources[-1]
+    missing = detail[detail["kaynak"].isin([STALE, NONE])]
+    if len(missing):
+        msgs = missing["neden"].astype(str)
+        auth = msgs[msgs.str.lower().str.contains("|".join(AUTH_WORDS))]
+        if len(auth):
+            out.append(("UYARI", f"{last} için Bloomberg yetki/abonelik hatası veriyor ({len(auth)} seri): "
+                                 f"{auth.iloc[0]}. {last} verisine erişim izni için Bloomberg temsilcinize sorun."))
+    return out
+
+
 def waterfall_to_quotes(detail: pd.DataFrame, date) -> pd.DataFrame:
     """fetch_prices_waterfall çıktısını model şemasına (date, isin, bid, ask, last, volume, source) çevirir."""
-    d = detail[detail["kaynak"] != "YOK"]
+    d = detail[~detail["kaynak"].isin([STALE, NONE])]  # bayat/fiyatsız seriler bugünkü eğriye girmez
     return pd.DataFrame({"date": pd.Timestamp(date).normalize(), "isin": d["isin"].values,
                          "bid": d["alış"].values, "ask": d["satış"].values, "last": d["fiyat"].values,
                          "volume": d["hacim"].values, "source": d["kaynak"].values})

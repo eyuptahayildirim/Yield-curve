@@ -60,13 +60,11 @@ def write_template(force: bool = False) -> int:
     return 0
 
 
-def summarize(detail) -> None:
-    counts = detail["kaynak"].value_counts()
-    print("Seçilen kaynaklar: " + ", ".join(f"{k}: {v}" for k, v in counts.items()))
-    yok = detail[detail["kaynak"] == "YOK"]
-    if len(yok):
-        print(f"UYARI: {len(yok)} seride hiçbir kaynakta fiyat yok: {', '.join(yok['isin'][:10])}"
-              f"{' ...' if len(yok) > 10 else ''}")
+def summarize(detail, cfg) -> None:
+    from dibs_curve.bbg import waterfall_summary
+
+    for level, text in waterfall_summary(detail, cfg):
+        print(("UYARI: " if level == "UYARI" else "") + text)
 
 
 def main() -> int:
@@ -98,7 +96,7 @@ def main() -> int:
         detail = fetch_prices_waterfall(client, isins, CFG, now.date())
     finally:
         client.close()
-    summarize(detail)
+    summarize(detail, CFG)
     data = ROOT / a.data
     data.mkdir(exist_ok=True)
     detail.to_csv(data / f"fiyat_secimi_{now.date().isoformat()}.csv", index=False)

@@ -172,7 +172,13 @@ def series_checks(rep: Report, rows: list[dict], cfg, today, with_bbg: bool):
         two = np.isfinite(bid) and np.isfinite(ask)
         if two and bid > ask:
             flag("HATA", "alış > satış (bozuk kotasyon)")
-        if not two and not np.isfinite(last):
+        if not two and not np.isfinite(last) and r.get("stale_date") is not None:
+            sd = _date(r.get("stale_date"))
+            rec.update({"son_bilinen_fiyat": _num(r.get("stale_px")), "son_bilinen_tarih": sd.date() if sd else None,
+                        "son_bilinen_kaynak": r.get("stale_src")})
+            flag("UYARI", f"bugün güncel fiyat yok (bayat; son fiyat {sd.date() if sd else '?'}, {r.get('stale_src')}) — "
+                          "bugünkü eğriye girmez, adil fiyatı raporun LikitOlmayan sayfasında")
+        elif not two and not np.isfinite(last):
             flag("UYARI", "fiyat yok (hiçbir kaynakta PX_LAST yok — ALLQ ekranından kontrol edin)")
         elif not two:
             flag("UYARI", "sadece son fiyat var (alış/satış yok)")
@@ -305,7 +311,7 @@ def run_bloomberg(rep: Report, today):
     import pandas as pd
 
     from dibs_curve.bbg import BloombergClient, _classify, fetch_prices_waterfall, fetch_quotes_history
-    from dibs_curve.bbg import fetch_static, identifier_help, resolve_template
+    from dibs_curve.bbg import STALE, fetch_static, identifier_help, resolve_template, waterfall_summary
     from settings import CFG, load_universe
 
     section("2) Bloomberg bağlantısı ve evren")
@@ -357,16 +363,13 @@ def run_bloomberg(rep: Report, today):
         good_isins = [i for i in isins if i not in errs]
         detail = fetch_prices_waterfall(client, good_isins, CFG, today, extra_fields=PRICE_EXTRA)
         out["Fiyat_Kaynagi"] = detail
-        counts = detail["kaynak"].value_counts()
-        rep.add("BİLGİ", "fiyat kaynakları", ", ".join(f"{k}: {v}" for k, v in counts.items()))
+        for level, text in waterfall_summary(detail, CFG):
+            rep.add(level, "fiyat kaynakları" if level == "BİLGİ" else "bugünkü fiyat", text)
         for pcs in sources:  # kaynak hiç tanınmıyorsa (ör. ISL1 bu kimlik formatıyla yok)
             col = f"{pcs}_fiyat"
             if col in detail and len(detail) and detail[col].isna().all():
                 rep.add("UYARI", f"kaynak {pcs}", f"hiçbir seride {pcs} fiyatı gelmedi — kaynak kodunu ve kimlik "
                                                  "formatını Excel'deki BDP ile karşılaştırın")
-        yok = detail[detail["kaynak"] == "YOK"]
-        if len(yok):
-            rep.add("UYARI", "fiyat yok", f"{len(yok)} seride hiçbir kaynakta fiyat yok: {', '.join(yok['isin'][:10])}")
         share = float((detail["kaynak"] == sources[-1]).mean()) if len(detail) and len(sources) > 1 else 0.0
         if share > MAX_LAST_SOURCE_SHARE and today.weekday() < 5:
             rep.add("UYARI", "bayat kaynaklar",
@@ -395,6 +398,9 @@ def run_bloomberg(rep: Report, today):
                 "last": d.get("fiyat"), "volume": d.get("hacim"), "bbg_yield": d.get("YLD_YTM_MID"),
                 "bbg_accrued": d.get("INT_ACC"), "bbg_settle": d.get("SETTLE_DT"),
                 "last_update": d.get("fiyat_tarihi"), "source": d.get("kaynak"),
+                "stale_px": d.get("son_bilinen_fiyat") if d.get("kaynak") == STALE else None,
+                "stale_date": d.get("son_bilinen_tarih") if d.get("kaynak") == STALE else None,
+                "stale_src": d.get("son_bilinen_kaynak") if d.get("kaynak") == STALE else None,
             })
         kinds = pd.Series([x["kind"] for x in rows if x["kind"]]).value_counts().to_dict()
         rep.add("BİLGİ", "türler", ", ".join(f"{k}: {v}" for k, v in kinds.items()))

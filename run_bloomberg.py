@@ -19,7 +19,7 @@ import pandas as pd
 
 from dibs_curve.bbg import (BloombergClient, IdentifierError, fetch_anchor_history, fetch_prices_waterfall,
                             fetch_quotes_history, fetch_static, identifier_help, resolve_template,
-                            waterfall_to_quotes)
+                            waterfall_summary, waterfall_to_quotes)
 from dibs_curve.fiyat_excel import write_price_check
 from dibs_curve.runner import run_all
 from settings import CFG, LOOKBACK_DAYS, load_optional_inputs, load_universe
@@ -60,8 +60,8 @@ def main():
     else:
         quotes = hist
         print("Hafta sonu: bugünün satırı eklenmedi, son iş günü kullanılıyor.")
-    counts = detail["kaynak"].value_counts()
-    print("Bugünkü fiyat kaynakları: " + ", ".join(f"{k}: {v}" for k, v in counts.items()))
+    for level, text in waterfall_summary(detail, CFG):
+        print(("UYARI: " if level == "UYARI" else "Bugün — ") + text)
     if "source" in hist and len(hist):
         print("Geçmişte kaynak payları: " + ", ".join(f"{k}: %{100 * v:.0f}" for k, v in
                                                      hist["source"].value_counts(normalize=True).items()))

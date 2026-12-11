@@ -150,7 +150,8 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
             ws.cell(r, cp, f'=IF({A}="","",BDP({sec},"PX_LAST"))').number_format = PRICE_FMT
         # kaynak: bugün güncellenmiş ve fiyatı olan ilk kaynak; yoksa sonuncu (fiyatı varsa)
         lu, lp = src_cols[sources[-1]]
-        expr = f'IF(ISNUMBER({_col(lp)}{r}),"{sources[-1]}","YOK")'
+        others = ",".join(f"ISNUMBER({_col(src_cols[q][1])}{r})" for q in sources[:-1]) or "FALSE"
+        expr = f'IF(ISNUMBER({_col(lp)}{r}),"{sources[-1]}",IF(OR({others}),"BAYAT","YOK"))'
         for pcs in reversed(sources[:-1]):
             cu, cp = src_cols[pcs]
             fresh = f"AND(ISNUMBER({_col(cp)}{r}),IFERROR(INT({_col(cu)}{r}*1),0)=$B$1)"
@@ -185,8 +186,8 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
             L, O = f"{_col(COL['py_kaynak'])}{r}", f"{_col(COL['fark'])}{r}"
             ws.cell(r, COL["fark"], f'=IF(AND(ISNUMBER({J}),ISNUMBER({M})),{J}-{M},"")').number_format = PRICE_FMT
             ws.cell(r, COL["durum"],
-                    f'=IF(OR({A}="",{L}=""),"",IF({K}<>{L},"KAYNAK FARKLI",IF(ISNUMBER({O}),'
-                    f'IF(ABS({O})<{DIFF_TOL},"AYNI","FİYAT FARKLI"),"FİYAT YOK")))')
+                    f'=IF(OR({A}="",{L}=""),"",IF({K}<>{L},"KAYNAK FARKLI",IF(OR({K}="BAYAT",{K}="YOK"),{K},'
+                    f'IF(ISNUMBER({O}),IF(ABS({O})<{DIFF_TOL},"AYNI","FİYAT FARKLI"),"FİYAT YOK"))))')
 
     last_row = hdr + max(n, 1)
     if with_py:
@@ -194,11 +195,15 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         rng = f"{D}{hdr + 1}:{D}{last_row}"
         ws.conditional_formatting.add(rng, FormulaRule(formula=[f'{D}{hdr + 1}="AYNI"'],
                                                        fill=PatternFill("solid", fgColor="C6EFCE")))
+        ws.conditional_formatting.add(rng, FormulaRule(formula=[f'OR({D}{hdr + 1}="BAYAT",{D}{hdr + 1}="YOK")'],
+                                                       fill=PatternFill("solid", fgColor="FFEB9C")))
         ws.conditional_formatting.add(rng, FormulaRule(formula=[f'AND({D}{hdr + 1}<>"",{D}{hdr + 1}<>"AYNI")'],
                                                        fill=PatternFill("solid", fgColor="FFC7CE")))
     K = _col(COL["kaynak"])
     ws.conditional_formatting.add(f"{K}{hdr + 1}:{K}{last_row}",
                                   FormulaRule(formula=[f'{K}{hdr + 1}="YOK"'], font=Font(color="C00000", bold=True)))
+    ws.conditional_formatting.add(f"{K}{hdr + 1}:{K}{last_row}",
+                                  FormulaRule(formula=[f'{K}{hdr + 1}="BAYAT"'], font=Font(color="C65911", bold=True)))
 
     widths = {COL["isin"]: 15, COL["ad"]: 24}
     for j in range(1, ncol + 1):
@@ -236,7 +241,11 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         "",
         f"Kural (Python ile aynı): {rule}.",
         "Bir kaynak 'bugün güncellenmiş' sayılır: LAST_UPDATE_DT = bugün (B1 hücresi) ve PX_LAST dolu.",
-        f"Hiçbiri bugün güncellenmemişse {sources[-1]} alınır (tarihine bakılmaz). O da boşsa kaynak 'YOK'.",
+        f"Hiçbiri bugün güncellenmemişse {sources[-1]} alınır (tarihine bakılmaz).",
+        f"{sources[-1]} da boşsa: diğer kaynaklarda eski fiyat varsa 'BAYAT', hiç fiyat yoksa 'YOK'. Bu seriler",
+        "bugünkü eğriye girmez; model adil fiyatlarını eğri + spread geçmişinden hesaplar (dibs_egri raporu,",
+        "LikitOlmayan sayfası). Eski fiyatları ve tarihleri satırdaki kaynak sütunlarında görünür;",
+        f"{sources[-1]} hücresindeki '#N/A ...' metni neden boş olduğunu söyler (ör. Field Not Applicable).",
         f"Bloomberg kimliği: {cfg.sec_template!r} (settings.py > sec_template). Örnek: "
         f"{cfg.sec_template.format(isin='TRB100227T13', pcs=sources[0])}",
         "",

@@ -124,7 +124,17 @@ Her seri için, Excel'deki `=BDP("/isin/<ISIN>@<KAYNAK>";"PX_LAST")` mantığıy
 
 1. **ISL1**'in `LAST_UPDATE_DT`'si **bugün** ve `PX_LAST`'ı doluysa → ISL1 fiyatı.
 2. Değilse **BGN**'in `LAST_UPDATE_DT`'si bugün ve `PX_LAST`'ı doluysa → BGN fiyatı.
-3. Değilse → **BVAL** fiyatı (tarihine bakılmaz). O da yoksa seri o gün fiyatsız kalır (`YOK`).
+3. Değilse → **BVAL** fiyatı (tarihine bakılmaz).
+4. BVAL da boşsa: ISL1/BGN'de eski fiyat varsa **`BAYAT`**, hiç fiyat yoksa **`YOK`**.
+
+**BAYAT seriler ne olur?** Bugünkü eğriye girmezler: haftalar önceki bir fiyatı bugünün fiyatı
+gibi kullanmak eğriyi bozar. Eski fiyatları geçmişte kendi tarihlerinde durur; model bu
+geçmişten ve eğriden serinin bugünkü **adil fiyatını ve %90 bandını** hesaplar: ana raporun
+`LikitOlmayan` sayfası (son iyi kotasyon tarihi, spread tahmini, adil getiri, adil temiz fiyat,
+bant). Yani bayat seriler için yapmanız gereken bir şey yok; fiyatlarını oradan okuyun.
+BVAL'in neden boş olduğunu kontrol Excel'indeki BVAL hücresi (`#N/A Field Not Applicable` gibi)
+ve `Python_Detay` sayfasının `neden` sütunu söyler. Mesaj yetki/abonelik hatasıysa program bunu
+ayrıca uyarır; o durumda BVAL erişimi için Bloomberg temsilcinize sorun.
 
 Fiyat = seçilen kaynağın `PX_LAST`'ı; alış/satış aynı kaynaktan alınır ve yalnızca makas/ağırlık
 için kullanılır. Kaynak sırası `settings.py > price_sources`'tan değiştirilebilir.
@@ -142,7 +152,7 @@ Bloomberg açıkken Excel'de açın. Her satırda:
 | ISL1 / BGN / BVAL: son güncelleme, PX_LAST | Canlı `BDP` formülleri |
 | Excel'in seçimi: kaynak, fiyat, fiyat tarihi | Yukarıdaki kural, Excel formülüyle (`EĞER`/`BUGÜN`) |
 | Python'un seçimi: kaynak, fiyat, fiyat tarihi | Programın çektiği ve modelde kullandığı değerler |
-| fark, durum | `AYNI` (yeşil) / `KAYNAK FARKLI` / `FİYAT FARKLI` (kırmızı) |
+| fark, durum | `AYNI` (yeşil) / `BAYAT`, `YOK` (sarı) / `KAYNAK FARKLI`, `FİYAT FARKLI` (kırmızı) |
 
 Python verisi çekildikten sonra ISL1'de yeni işlem olduysa küçük fiyat farkı normaldir; dosyayı
 aynı gün açın. `Python_Detay` sayfasında Python'un her kaynaktan gördüğü değerler ve seçim nedeni
