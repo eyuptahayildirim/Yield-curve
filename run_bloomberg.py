@@ -1,9 +1,13 @@
 """Bloomberg'den veri çekip eğriyi kurar, rapor üretir.
 
 Kullanım (Bloomberg Terminal açık makinede):
-    python run_bloomberg.py                 # gün sonu verisiyle
-    python run_bloomberg.py --live          # bugünü anlık BDP kotasyonlarıyla
+    python run_bloomberg.py                 # geçmiş + bugün
     python run_bloomberg.py --no-backtest   # sadece bugünkü tablolar (daha hızlı)
+
+Fiyatlar kaynak şelalesiyle seçilir (settings.py > price_sources, varsayılan ISL1 -> BGN -> BVAL):
+bugünün satırı BDP ile (LAST_UPDATE_DT = bugün kuralı), geçmiş BDH ile. Her çalışmada
+output/fiyat_kontrol_<tarih>.xlsx de yazılır: Python'un seçtiği fiyatlar + aynı kuralı uygulayan
+canlı BDP formülleri (elle kontrol için).
 """
 from __future__ import annotations
 
@@ -13,41 +17,58 @@ from pathlib import Path
 
 import pandas as pd
 
-from dibs_curve.bbg import (BloombergClient, fetch_anchor_history, fetch_quotes_history, fetch_quotes_live,
-                            fetch_static)
+from dibs_curve.bbg import (BloombergClient, fetch_anchor_history, fetch_prices_waterfall, fetch_quotes_history,
+                            fetch_static, waterfall_to_quotes)
+from dibs_curve.fiyat_excel import write_price_check
 from dibs_curve.runner import run_all
 from settings import CFG, LOOKBACK_DAYS, load_optional_inputs, load_universe
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--live", action="store_true", help="bugünün satırını anlık kotasyonlarla oluştur")
+    ap.add_argument("--live", action="store_true", help="(eski seçenek; artık bugün her zaman BDP ile çekilir)")
     ap.add_argument("--no-backtest", action="store_true")
     ap.add_argument("--out", default="output")
     ap.add_argument("--data", default="data", help="çekilen verinin CSV olarak saklanacağı klasör")
     args = ap.parse_args()
 
     isins = load_universe()
-    print(f"{len(isins)} ISIN okunuyor ...")
+    now = dt.datetime.now()
+    print(f"{len(isins)} ISIN okunuyor; fiyat kaynağı sırası: {' -> '.join(CFG.sources())} ...")
     client = BloombergClient(CFG.bbg_host, CFG.bbg_port)
     try:
         static = fetch_static(client, isins, CFG)
         print(static["kind"].value_counts().to_string())
-        end = pd.Timestamp(dt.date.today())
+        end = pd.Timestamp(now.date())
         start = end - pd.Timedelta(days=int(LOOKBACK_DAYS * 1.5) + 30)
-        quotes = fetch_quotes_history(client, list(static["isin"]), start, end, CFG)
-        if args.live:
-            live = fetch_quotes_live(client, list(static["isin"]), CFG, end)
-            quotes = pd.concat([quotes[quotes["date"] < end], live], ignore_index=True)
+        hist = fetch_quotes_history(client, list(static["isin"]), start, end - pd.Timedelta(days=1), CFG)
+        detail = fetch_prices_waterfall(client, list(static["isin"]), CFG, end)
         anchor = fetch_anchor_history(client, start, end, CFG)
     finally:
         client.close()
+    if end.weekday() < 5:
+        quotes = pd.concat([hist[hist["date"] < end], waterfall_to_quotes(detail, end)], ignore_index=True)
+    else:
+        quotes = hist
+        print("Hafta sonu: bugünün satırı eklenmedi, son iş günü kullanılıyor.")
+    counts = detail["kaynak"].value_counts()
+    print("Bugünkü fiyat kaynakları: " + ", ".join(f"{k}: {v}" for k, v in counts.items()))
+    if "source" in hist and len(hist):
+        print("Geçmişte kaynak payları: " + ", ".join(f"{k}: %{100 * v:.0f}" for k, v in
+                                                     hist["source"].value_counts(normalize=True).items()))
 
     data = Path(args.data)
     data.mkdir(exist_ok=True)
     static.to_csv(data / "static.csv", index=False)
     quotes.to_csv(data / "quotes.csv", index=False)
     anchor.to_csv(data / "anchor.csv", index=False)
+    detail.to_csv(data / f"fiyat_secimi_{end.date().isoformat()}.csv", index=False)
+    try:
+        px = write_price_check(Path(args.out) / f"fiyat_kontrol_{end.date().isoformat()}.xlsx", list(detail["isin"]),
+                               CFG, detail=detail, run_time=now)
+        print(f"Fiyat kontrol Excel'i: {px}")
+    except Exception as e:  # kontrol dosyası yazılamasa da model çalışsın
+        print(f"(Fiyat kontrol Excel'i yazılamadı: {e})")
     if anchor.empty:
         print("UYARI: çıpa (TLREF) verisi yok — settings.py'de anchor_ticker'ı doldurun.")
 

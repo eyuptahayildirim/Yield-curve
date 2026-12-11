@@ -19,13 +19,21 @@ class Config:
     # ---------------------------------------------------------------- Bloomberg
     bbg_host: str = "localhost"
     bbg_port: int = 8194
-    # Menkul kıymet kimliği şablonu. Excel'de =BDP(...) ile çalıştığını
-    # gördüğünüz formatı yazın. {isin} ve {pcs} yer tutucuları doldurulur.
-    sec_template: str = "/isin/{isin}@{pcs}"
+    # Menkul kıymet kimliği şablonu: Excel'de =BDP(...) ile çalıştığını gördüğünüz format.
+    # {isin} ve {pcs} (fiyat kaynağı) doldurulur. Örnek: "TRB100227T13 BGN ISIN".
+    sec_template: str = "{isin} {pcs} ISIN"
     sec_template_no_pcs: str = "/isin/{isin}"
-    # Fiyat kaynağı (pricing source). Hangi kaynağın BİST / banka kotasyonu
-    # olduğunu Terminal'de ALLQ ekranından kontrol edin. None = varsayılan kaynak.
+    # Fiyat kaynağı sırası (şelale). Her seri için sırayla bakılır: kaynağın LAST_UPDATE_DT'si
+    # BUGÜN ve PX_LAST'ı doluysa o kaynak alınır; hiçbiri bugün güncellenmemişse SONUNCU
+    # kaynak (BVAL) tarihine bakılmadan alınır.
+    price_sources: tuple = ("ISL1", "BGN", "BVAL")
+    # Kupon, vade gibi sabit bilgilerin çekildiği kaynak (fiyattan bağımsız)
+    static_source: str = "BGN"
+    # Eski ayar (tek kaynak). Doluysa şelale yerine yalnızca bu kaynak kullanılır.
     pricing_source: str | None = None
+    # Modelin kullandığı fiyat: "last" = seçilen kaynağın PX_LAST'ı (Excel kontrolüyle aynı;
+    # alış/satış yalnızca makas/ağırlık için), "mid" = alış-satış ortası
+    price_field: str = "last"
     # Gecelik çıpa faizi (ör. TLREF) için Bloomberg tickerı — Terminal'de doğrulayın.
     # None ise eğrinin ilk segmenti de veriden tahmin edilir.
     anchor_ticker: str | None = None
@@ -132,7 +140,15 @@ class Config:
     def ppk_effective(self) -> list[pd.Timestamp]:
         return [pd.Timestamp(d) + pd.Timedelta(days=self.ppk_effective_lag_days) for d in self.ppk_dates]
 
-    def sec_id(self, isin: str) -> str:
+    def sources(self) -> list:
+        """Fiyat kaynağı şelalesi (sırayla)."""
         if self.pricing_source:
-            return self.sec_template.format(isin=isin, pcs=self.pricing_source)
+            return [self.pricing_source]
+        return list(self.price_sources) if self.price_sources else []
+
+    def sec_id(self, isin: str, pcs: str | None = None) -> str:
+        """Bloomberg kimliği. pcs verilmezse sabit bilgi kaynağı (static_source) kullanılır."""
+        pcs = pcs or self.static_source or self.pricing_source
+        if pcs:
+            return self.sec_template.format(isin=isin, pcs=pcs)
         return self.sec_template_no_pcs.format(isin=isin)

@@ -6,7 +6,7 @@ Gereken: Bloomberg Terminal açık ve oturum açılmış bir makine + `pip insta
 Çıktılar, CSV yükleyicilerle aynı şemadadır; böylece model tarafı veri
 kaynağından bağımsızdır:
   static : isin, name, coupon, freq, maturity, issue_date, kind, amt_out
-  quotes : date, isin, bid, ask, last, volume
+  quotes : date, isin, bid, ask, last, volume, source (fiyatın geldiği kaynak: ISL1/BGN/BVAL)
   anchor : date, rate   (yüzde, gecelik basit faiz)
 """
 from __future__ import annotations
@@ -171,15 +171,30 @@ def _classify(row: pd.Series) -> str:
     return "OTHER"
 
 
+def _sources(cfg: Config) -> list:
+    return cfg.sources() or [cfg.static_source]
+
+
 def fetch_static(client: BloombergClient, isins: list[str], cfg: Config) -> pd.DataFrame:
-    secs = [cfg.sec_id(i) for i in isins]
-    raw = client.ref(secs, STATIC_FIELDS)
-    raw["isin"] = raw["security"].map(dict(zip(secs, isins)))
-    if "error" in raw:
-        bad = raw[raw["error"].notna()]
-        if len(bad):
-            print("UYARI — Bloomberg'in tanımadığı kimlikler:\n", bad[["security", "error"]])
-        raw = raw[raw["error"].isna()]
+    """Kupon, vade vb. Önce static_source (BGN) ile; tanınmayanlar şelaledeki diğer kaynaklarla denenir."""
+    tried, found = [], set()
+    order = [cfg.static_source] + [p for p in _sources(cfg) if p != cfg.static_source]
+    for pcs in [p for p in order if p]:
+        todo = [i for i in isins if i not in found]
+        if not todo:
+            break
+        secs = [cfg.sec_id(i, pcs) for i in todo]
+        raw = client.ref(secs, STATIC_FIELDS)
+        raw["isin"] = raw["security"].map(dict(zip(secs, todo)))
+        if "error" in raw:
+            raw = raw[raw["error"].isna()]
+        found |= set(raw["isin"])
+        tried.append(raw)
+    raw = pd.concat(tried, ignore_index=True) if tried else pd.DataFrame(columns=["isin"])
+    bad = [i for i in isins if i not in set(raw["isin"])]
+    if bad:
+        print(f"UYARI — Bloomberg'in tanımadığı {len(bad)} ISIN (kimlik şablonu: {cfg.sec_template!r}):",
+              ", ".join(bad[:10]) + (" ..." if len(bad) > 10 else ""))
     out = pd.DataFrame({
         "isin": raw["isin"],
         "name": raw.get("NAME"),
@@ -187,43 +202,155 @@ def fetch_static(client: BloombergClient, isins: list[str], cfg: Config) -> pd.D
         "freq": pd.to_numeric(raw.get("CPN_FREQ"), errors="coerce").fillna(0).astype(int),
         "maturity": pd.to_datetime(raw.get("MATURITY")),
         "issue_date": pd.to_datetime(raw.get("ISSUE_DT")),
-        "kind": raw.apply(_classify, axis=1),
+        "kind": raw.apply(_classify, axis=1) if len(raw) else pd.Series(dtype=object),
         "amt_out": pd.to_numeric(raw.get("AMT_OUTSTANDING"), errors="coerce"),
     })
     return out.reset_index(drop=True)
 
 
+# ====================================================================== fiyat kaynağı şelalesi
+PRICE_FIELDS = ["PX_LAST", "PX_BID", "PX_ASK", "PX_VOLUME", "LAST_UPDATE_DT"]
+
+
+def _f(x) -> float:
+    try:
+        v = float(x)
+        return v if np.isfinite(v) else np.nan
+    except (TypeError, ValueError):
+        return np.nan
+
+
+def _d(x):
+    if x is None or (isinstance(x, float) and np.isnan(x)):
+        return None
+    try:
+        return pd.Timestamp(x).normalize()
+    except Exception:
+        return None
+
+
+def choose_source(per_source: dict, sources: list, today) -> tuple:
+    """Kural (Excel'deki formülle aynı): sırayla, LAST_UPDATE_DT = bugün ve PX_LAST dolu olan ilk
+    kaynak; hiçbiri yoksa SONUNCU kaynak (tarihine bakılmaz). (kaynak, neden) döner; fiyat yoksa
+    kaynak 'YOK'."""
+    today = pd.Timestamp(today).normalize()
+    skipped = []
+    for pcs in sources[:-1]:
+        r = per_source.get(pcs) or {}
+        if np.isfinite(r.get("last", np.nan)) and r.get("upd") == today:
+            return pcs, ("; ".join(skipped) + "; " if skipped else "") + f"{pcs} bugün güncellenmiş"
+        if r.get("error"):
+            skipped.append(f"{pcs} tanınmadı")
+        elif not np.isfinite(r.get("last", np.nan)):
+            skipped.append(f"{pcs} fiyat yok")
+        else:
+            u = r.get("upd")
+            skipped.append(f"{pcs} son güncelleme {u.date() if u is not None else '?'}")
+    last_src = sources[-1]
+    r = per_source.get(last_src) or {}
+    why = "; ".join(skipped)
+    if np.isfinite(r.get("last", np.nan)):
+        return last_src, (why + "; " if why else "") + f"{last_src} kullanıldı"
+    return "YOK", (why + "; " if why else "") + f"{last_src} {'tanınmadı' if r.get('error') else 'fiyat yok'}"
+
+
+def fetch_prices_waterfall(client: BloombergClient, isins: list[str], cfg: Config, today=None,
+                           extra_fields: tuple = ()) -> pd.DataFrame:
+    """BDP ile bugünün fiyatı, kaynak şelalesiyle (ISL1 -> BGN -> BVAL).
+
+    Satır = ISIN. Sütunlar: her kaynak için <K>_güncelleme, <K>_fiyat, <K>_alış, <K>_satış; seçilen
+    kaynak, fiyat (PX_LAST), alış, satış, hacim, fiyat_tarihi, neden ve istenen ek alanlar."""
+    today = pd.Timestamp(today or dt.date.today()).normalize()
+    sources = _sources(cfg)
+    fields = PRICE_FIELDS + [f for f in extra_fields if f not in PRICE_FIELDS]
+    key = {cfg.sec_id(i, pcs): (i, pcs) for i in isins for pcs in sources}
+    raw = client.ref(list(key), fields)
+    data: dict = {i: {} for i in isins}
+    for _, r in raw.iterrows():
+        k = key.get(r["security"])
+        if k is None:
+            continue
+        err = r.get("error") if "error" in raw.columns else None
+        rec = {"error": err if isinstance(err, str) else None, "last": _f(r.get("PX_LAST")),
+               "bid": _f(r.get("PX_BID")), "ask": _f(r.get("PX_ASK")), "volume": _f(r.get("PX_VOLUME")),
+               "upd": _d(r.get("LAST_UPDATE_DT"))}
+        for f in extra_fields:
+            rec[f] = r.get(f)
+        data[k[0]][k[1]] = rec
+    rows = []
+    for i in isins:
+        ps = data[i]
+        src, why = choose_source(ps, sources, today)
+        row = {"isin": i}
+        for pcs in sources:
+            r = ps.get(pcs) or {}
+            u = r.get("upd")
+            row[f"{pcs}_güncelleme"] = u.date() if u is not None else None
+            row[f"{pcs}_fiyat"] = r.get("last", np.nan)
+            row[f"{pcs}_alış"] = r.get("bid", np.nan)
+            row[f"{pcs}_satış"] = r.get("ask", np.nan)
+        c = ps.get(src) or {}
+        u = c.get("upd")
+        row.update({"kaynak": src, "fiyat": c.get("last", np.nan), "alış": c.get("bid", np.nan),
+                    "satış": c.get("ask", np.nan), "hacim": c.get("volume", np.nan),
+                    "fiyat_tarihi": u.date() if u is not None else None, "neden": why})
+        for f in extra_fields:
+            row[f] = c.get(f)
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def waterfall_to_quotes(detail: pd.DataFrame, date) -> pd.DataFrame:
+    """fetch_prices_waterfall çıktısını model şemasına (date, isin, bid, ask, last, volume, source) çevirir."""
+    d = detail[detail["kaynak"] != "YOK"]
+    return pd.DataFrame({"date": pd.Timestamp(date).normalize(), "isin": d["isin"].values,
+                         "bid": d["alış"].values, "ask": d["satış"].values, "last": d["fiyat"].values,
+                         "volume": d["hacim"].values, "source": d["kaynak"].values})
+
+
 def fetch_quotes_history(client: BloombergClient, isins: list[str], start, end, cfg: Config) -> pd.DataFrame:
-    secs = [cfg.sec_id(i) for i in isins]
-    raw = client.hist(secs, QUOTE_FIELDS, start, end)
-    if raw.empty:
-        return pd.DataFrame(columns=["date", "isin", "bid", "ask", "last", "volume"])
-    raw["isin"] = raw["security"].map(dict(zip(secs, isins)))
-    return pd.DataFrame({
-        "date": pd.to_datetime(raw["date"]).dt.normalize(),
-        "isin": raw["isin"],
-        "bid": pd.to_numeric(raw.get("PX_BID"), errors="coerce"),
-        "ask": pd.to_numeric(raw.get("PX_ASK"), errors="coerce"),
-        "last": pd.to_numeric(raw.get("PX_LAST"), errors="coerce"),
-        "volume": pd.to_numeric(raw.get("PX_VOLUME"), errors="coerce"),
-    })
+    """BDH ile geçmiş fiyatlar, aynı şelaleyle. Geçmişte LAST_UPDATE_DT olmadığından bir kaynağın o
+    günkü fiyatı şu durumda 'güncellenmemiş' sayılır: o gün için satır yok, PX_LAST boş ya da
+    PX_LAST/alış/satış bir önceki günle aynı ve hacim yok (taşınmış fiyat). Sonuncu kaynak (BVAL)
+    fiyatı varsa her zaman kabul edilir."""
+    cols = ["date", "isin", "bid", "ask", "last", "volume", "source"]
+    sources = _sources(cfg)
+    frames = []
+    for rank, pcs in enumerate(sources):
+        secs = [cfg.sec_id(i, pcs) for i in isins]
+        raw = client.hist(secs, QUOTE_FIELDS, start, end)
+        if raw.empty:
+            continue
+        frames.append(pd.DataFrame({
+            "date": pd.to_datetime(raw["date"]).dt.normalize(),
+            "isin": raw["security"].map(dict(zip(secs, isins))),
+            "bid": pd.to_numeric(raw.get("PX_BID"), errors="coerce"),
+            "ask": pd.to_numeric(raw.get("PX_ASK"), errors="coerce"),
+            "last": pd.to_numeric(raw.get("PX_LAST"), errors="coerce"),
+            "volume": pd.to_numeric(raw.get("PX_VOLUME"), errors="coerce"),
+            "source": pcs, "rank": rank,
+        }))
+    if not frames:
+        return pd.DataFrame(columns=cols)
+    df = pd.concat(frames, ignore_index=True).sort_values(["isin", "rank", "date"])
+    g = df.groupby(["isin", "rank"])
+
+    def same(c):
+        prev = g[c].shift()
+        return (df[c] == prev) | (df[c].isna() & prev.isna())
+
+    carried = same("last") & same("bid") & same("ask") & (df["volume"].fillna(0) == 0)
+    final = df["rank"] == len(sources) - 1
+    ok = df["last"].notna() & (final | ~carried)
+    out = df[ok].sort_values(["date", "isin", "rank"]).drop_duplicates(["date", "isin"], keep="first")
+    return out[cols].reset_index(drop=True)
 
 
 def fetch_quotes_live(client: BloombergClient, isins: list[str], cfg: Config,
                       date: dt.date | None = None) -> pd.DataFrame:
-    """Gün içi anlık kotasyonlar (BDP). Bugünün satırı olarak döner."""
-    secs = [cfg.sec_id(i) for i in isins]
-    raw = client.ref(secs, QUOTE_FIELDS)
-    raw["isin"] = raw["security"].map(dict(zip(secs, isins)))
+    """Bugünün satırı (BDP, kaynak şelalesiyle)."""
     d = pd.Timestamp(date or dt.date.today()).normalize()
-    return pd.DataFrame({
-        "date": d,
-        "isin": raw["isin"],
-        "bid": pd.to_numeric(raw.get("PX_BID"), errors="coerce"),
-        "ask": pd.to_numeric(raw.get("PX_ASK"), errors="coerce"),
-        "last": pd.to_numeric(raw.get("PX_LAST"), errors="coerce"),
-        "volume": pd.to_numeric(raw.get("PX_VOLUME"), errors="coerce"),
-    })
+    return waterfall_to_quotes(fetch_prices_waterfall(client, isins, cfg, d), d)
 
 
 def fetch_anchor_history(client: BloombergClient, start, end, cfg: Config) -> pd.DataFrame:

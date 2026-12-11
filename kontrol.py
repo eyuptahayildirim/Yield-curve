@@ -4,16 +4,18 @@
     python kontrol.py --csv data   Daha önce çekilmiş CSV verisini kontrol eder (Bloomberg gerekmez)
 
 Kontrol edilenler
-  1) Ortam: Python sürümü, paketler, Bloomberg API (blpapi)
-  2) Bloomberg bağlantısı ve universe.csv'deki her ISIN'in tanınıp tanınmadığı
-  3) Her seri için: tür (sabit/kuponsuz/TÜFE/TLREF), kupon ve vade, alış/satış/son fiyat,
-     kotasyonun ne kadar eski olduğu, alış > satış gibi bozuk fiyatlar
-  4) Modelin hesabı ile Bloomberg'in hesabı (aynı valörde):
+  1) Ortam: Python sürümü, paketler, Bloomberg API (blpapi), Anaconda paketleri değişmiş mi
+  2) Bloomberg bağlantısı, universe.csv'deki her ISIN'in tanınması, kimlik formatı (sec_template)
+  3) Bugünün fiyatları, kaynak şelalesiyle (ISL1 -> BGN -> BVAL): hangi seri hangi kaynaktan geldi,
+     hangi kaynak hiç gelmiyor. Ayrıca output/fiyat_kontrol_<tarih>.xlsx yazılır: aynı kuralı canlı
+     BDP formülleriyle uygulayan Excel; Python'un seçtiğiyle satır satır karşılaştırır.
+  4) Her seri için: tür (sabit/kuponsuz/TÜFE/TLREF), kupon ve vade, fiyat, fiyatın tarihi,
+     alış > satış gibi bozuk fiyatlar; modelin hesabı ile Bloomberg'in hesabı (aynı valörde):
        - işlemiş faiz  (kupon takvimi ve valör doğru mu?)
        - getiri        (fiyat ve kupon verisi tutarlı mı?)
        - valör         (settings.py'deki settle_lag_days Bloomberg'le aynı mı?)
   5) Çıpa (TLREF) tickerı veri döndürüyor mu
-  6) Son 30 günde her serinin kaç gün iki yönlü kotasyonu var
+  6) Son 30 günde her serinin kaç gün iki yönlü kotasyonu var, hangi kaynaktan
   7) Bugünkü verilerle eğri kurulup her serinin eğriden sapması — büyük sapma çoğu zaman
      veri hatasıdır (yanlış fiyat kaynağı, bayat fiyat, yanlış ISIN)
 
@@ -32,8 +34,12 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 CHECK_FIELDS = ["NAME", "CPN", "CPN_FREQ", "CPN_TYP", "MATURITY", "ISSUE_DT", "AMT_OUTSTANDING",
-                "INFLATION_LINKED_INDICATOR", "FLOATER", "PX_BID", "PX_ASK", "PX_LAST", "PX_VOLUME",
-                "YLD_YTM_MID", "INT_ACC", "SETTLE_DT", "LAST_UPDATE_DT"]
+                "INFLATION_LINKED_INDICATOR", "FLOATER"]
+PRICE_EXTRA = ("YLD_YTM_MID", "INT_ACC", "SETTLE_DT")  # seçilen kaynaktan (fiyatla tutarlı olsun diye)
+# Bloomberg kimliği için denenecek formatlar (settings.py > sec_template çalışmazsa öneri için)
+TEMPLATE_CANDIDATES = ["{isin} {pcs} ISIN", "/isin/{isin}@{pcs}", "{isin}@{pcs} Govt", "{isin}@{pcs} Corp",
+                       "{isin} {pcs} Govt"]
+MAX_LAST_SOURCE_SHARE = 0.5  # serilerin yarısından fazlası sonuncu kaynaktan (BVAL) geliyorsa uyar
 
 # eşikler
 PRICE_MIN, PRICE_MAX = 20.0, 150.0
@@ -142,6 +148,8 @@ def series_checks(rep: Report, rows: list[dict], cfg, today, with_bbg: bool):
                 level = lv
 
         rec = {"isin": r["isin"], "ad": r.get("name"), "tür": r.get("kind")}
+        if r.get("source"):
+            rec["kaynak"] = r.get("source")
         if r.get("error"):
             flag("HATA", f"Bloomberg tanımadı: {r['error']}")
             rec.update({"durum": level, "notlar": "; ".join(notes)})
@@ -168,7 +176,7 @@ def series_checks(rep: Report, rows: list[dict], cfg, today, with_bbg: bool):
         if two and bid > ask:
             flag("HATA", "alış > satış (bozuk kotasyon)")
         if not two and not np.isfinite(last):
-            flag("UYARI", "fiyat yok (bu kaynakta kotasyon yok — pricing_source'u ALLQ'dan kontrol edin)")
+            flag("UYARI", "fiyat yok (hiçbir kaynakta PX_LAST yok — ALLQ ekranından kontrol edin)")
         elif not two:
             flag("UYARI", "sadece son fiyat var (alış/satış yok)")
         for nm, px in (("alış", bid), ("satış", ask), ("son", last)):
@@ -296,10 +304,28 @@ def curve_fit_check(rep: Report, static, quotes_day, anchor_pct, cfg, today):
 
 
 # ====================================================================== Bloomberg modu
+def probe_templates(client, isin: str, cfg) -> list:
+    """Bir ISIN için hangi kimlik formatlarının tanındığını dener."""
+    pcs = cfg.static_source or (cfg.sources() or ["BGN"])[0]
+    cands = [cfg.sec_template] + [t for t in TEMPLATE_CANDIDATES if t != cfg.sec_template]
+    secs = {t.format(isin=isin, pcs=pcs): t for t in cands}
+    try:
+        raw = client.ref(list(secs), ["NAME"])
+    except Exception:
+        return []
+    ok = []
+    for _, r in raw.iterrows():
+        err = r.get("error") if "error" in raw.columns else None
+        if not isinstance(err, str) and r["security"] in secs:
+            ok.append(secs[r["security"]])
+    return ok
+
+
 def run_bloomberg(rep: Report, today):
     import pandas as pd
 
-    from dibs_curve.bbg import BloombergClient, _classify, fetch_quotes_history, fetch_static
+    from dibs_curve.bbg import BloombergClient, _classify, fetch_prices_waterfall, fetch_quotes_history
+    from dibs_curve.bbg import fetch_static
     from settings import CFG, load_universe
 
     section("2) Bloomberg bağlantısı ve evren")
@@ -318,35 +344,82 @@ def run_bloomberg(rep: Report, today):
         rep.add("HATA", "Bloomberg", f"bağlanılamadı: {e}. Terminal açık ve oturum açık mı? "
                                      f"({CFG.bbg_host}:{CFG.bbg_port})")
         return {}
-    rep.add("OK", "Bloomberg", f"bağlandı ({CFG.bbg_host}:{CFG.bbg_port}), fiyat kaynağı: "
-                               f"{CFG.pricing_source or 'varsayılan'}")
+    sources = CFG.sources()
+    rep.add("OK", "Bloomberg", f"bağlandı ({CFG.bbg_host}:{CFG.bbg_port}); fiyat kaynağı sırası: "
+                               f"{' -> '.join(sources)}; kimlik: {CFG.sec_template.format(isin=isins[0], pcs=sources[0])}")
     out = {}
     try:
         secs = [CFG.sec_id(i) for i in isins]
         raw = client.ref(secs, CHECK_FIELDS)
         raw["isin"] = raw["security"].map(dict(zip(secs, isins)))
+        errs = {}
+        if "error" in raw:
+            errs = {r["isin"]: r["error"] for _, r in raw.iterrows() if isinstance(r.get("error"), str)}
+        bad = list(errs)
+        if bad:
+            rep.add("HATA", "ISIN", f"{len(bad)} ISIN {CFG.static_source} kaynağıyla tanınmadı: {', '.join(bad[:10])}"
+                                    f"{' ...' if len(bad) > 10 else ''}.")
+            good = [i for i in isins if i not in errs]
+            probe_isin = good[0] if good else bad[0]
+            works = probe_templates(client, probe_isin, CFG)
+            if not good:
+                if works:
+                    rep.add("HATA", "kimlik formatı",
+                            f"settings.py'deki sec_template ({CFG.sec_template!r}) çalışmıyor; şu format çalışıyor: "
+                            f"{works[0]!r}. settings.py'de sec_template=\"{works[0]}\" yapın.")
+                else:
+                    rep.add("HATA", "kimlik formatı", "denenen formatların hiçbiri tanınmadı; ISIN'leri ve "
+                                                      "Excel'de çalışan BDP formatını kontrol edin.")
+        else:
+            rep.add("OK", "ISIN", f"hepsi tanındı ({CFG.static_source})")
+
+        section("3) Bugünün fiyatları: kaynak şelalesi")
+        good_isins = [i for i in isins if i not in errs]
+        detail = fetch_prices_waterfall(client, good_isins, CFG, today, extra_fields=PRICE_EXTRA)
+        out["Fiyat_Kaynagi"] = detail
+        counts = detail["kaynak"].value_counts()
+        rep.add("BİLGİ", "fiyat kaynakları", ", ".join(f"{k}: {v}" for k, v in counts.items()))
+        for pcs in sources:  # kaynak hiç tanınmıyorsa (ör. ISL1 bu kimlik formatıyla yok)
+            col = f"{pcs}_fiyat"
+            if col in detail and len(detail) and detail[col].isna().all():
+                rep.add("UYARI", f"kaynak {pcs}", f"hiçbir seride {pcs} fiyatı gelmedi — kaynak kodunu ve kimlik "
+                                                 "formatını Excel'deki BDP ile karşılaştırın")
+        yok = detail[detail["kaynak"] == "YOK"]
+        if len(yok):
+            rep.add("UYARI", "fiyat yok", f"{len(yok)} seride hiçbir kaynakta fiyat yok: {', '.join(yok['isin'][:10])}")
+        share = float((detail["kaynak"] == sources[-1]).mean()) if len(detail) and len(sources) > 1 else 0.0
+        if share > MAX_LAST_SOURCE_SHARE and today.weekday() < 5:
+            rep.add("UYARI", "bayat kaynaklar",
+                    f"serilerin %{100 * share:.0f}'ında {'/'.join(sources[:-1])} bugün güncellenmemiş, {sources[-1]} "
+                    "kullanıldı. Piyasa kapalı değilse kaynak kodlarını kontrol edin.")
+        try:
+            from dibs_curve.fiyat_excel import write_price_check
+
+            px = write_price_check(ROOT / "output" / f"fiyat_kontrol_{today.date().isoformat()}.xlsx",
+                                   good_isins, CFG, detail=detail)
+            rep.add("BİLGİ", "fiyat kontrol Excel'i", f"{px.name} — Bloomberg açıkken açın, 'durum' sütununa bakın")
+        except Exception as e:
+            rep.add("UYARI", "fiyat kontrol Excel'i", f"yazılamadı: {e}")
+
+        det = detail.set_index("isin")
         rows = []
         for _, r in raw.iterrows():
-            err = r.get("error") if "error" in raw else None
+            i = r["isin"]
+            err = errs.get(i)
+            d = det.loc[i] if i in det.index else {}
             rows.append({
-                "isin": r["isin"], "error": err if isinstance(err, str) else None, "name": r.get("NAME"),
-                "kind": _classify(r) if not isinstance(err, str) else None,
+                "isin": i, "error": err, "name": r.get("NAME"),
+                "kind": _classify(r) if not err else None,
                 "coupon": r.get("CPN"), "freq": r.get("CPN_FREQ"), "maturity": r.get("MATURITY"),
-                "issue_date": r.get("ISSUE_DT"), "bid": r.get("PX_BID"), "ask": r.get("PX_ASK"),
-                "last": r.get("PX_LAST"), "volume": r.get("PX_VOLUME"), "bbg_yield": r.get("YLD_YTM_MID"),
-                "bbg_accrued": r.get("INT_ACC"), "bbg_settle": r.get("SETTLE_DT"),
-                "last_update": r.get("LAST_UPDATE_DT"),
+                "issue_date": r.get("ISSUE_DT"), "bid": d.get("alış"), "ask": d.get("satış"),
+                "last": d.get("fiyat"), "volume": d.get("hacim"), "bbg_yield": d.get("YLD_YTM_MID"),
+                "bbg_accrued": d.get("INT_ACC"), "bbg_settle": d.get("SETTLE_DT"),
+                "last_update": d.get("fiyat_tarihi"), "source": d.get("kaynak"),
             })
-        bad = [x["isin"] for x in rows if x["error"]]
-        if bad:
-            rep.add("HATA", "ISIN", f"{len(bad)} ISIN tanınmadı: {', '.join(bad[:10])}"
-                                    f"{' ...' if len(bad) > 10 else ''}. sec_template'i kontrol edin.")
-        else:
-            rep.add("OK", "ISIN", "hepsi tanındı")
         kinds = pd.Series([x["kind"] for x in rows if x["kind"]]).value_counts().to_dict()
         rep.add("BİLGİ", "türler", ", ".join(f"{k}: {v}" for k, v in kinds.items()))
 
-        section("3-4) Seri kontrolü (Bloomberg hesaplarıyla karşılaştırma)")
+        section("4) Seri kontrolü (Bloomberg hesaplarıyla karşılaştırma)")
         out["Seri_Kontrol"] = series_checks(rep, rows, CFG, today, with_bbg=True)
 
         section("5) Çıpa (TLREF)")
@@ -368,12 +441,16 @@ def run_bloomberg(rep: Report, today):
                     rep.add("UYARI", "çıpa", f"{CFG.anchor_ticker} değeri olağandışı ya da boş ({v})")
 
         section("6) Son 30 gün kotasyon kapsamı")
-        static = fetch_static(client, [x["isin"] for x in rows if not x["error"]], CFG)
+        static = fetch_static(client, good_isins, CFG)
         hist = fetch_quotes_history(client, list(static["isin"]), today - pd.Timedelta(days=45), today, CFG)
         if hist.empty:
-            rep.add("HATA", "geçmiş", "geçmiş fiyat gelmedi — fiyat kaynağını kontrol edin")
+            rep.add("HATA", "geçmiş", "geçmiş fiyat gelmedi — fiyat kaynaklarını kontrol edin")
         else:
             cov = coverage_table(hist, today, static["isin"])
+            if "source" in hist:
+                share = hist[hist["date"] >= today - pd.Timedelta(days=30)].groupby("isin")["source"] \
+                    .agg(lambda x: ", ".join(f"{k} {v}" for k, v in x.value_counts().items()))
+                cov["kaynak_gün_sayısı"] = share.reindex(cov.index)
             out["Geçmiş_Kapsama"] = cov
             zero = cov[cov["iki_yönlü_gün"] == 0]
             rep.add("UYARI" if len(zero) else "OK", "kapsam",

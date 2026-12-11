@@ -148,6 +148,8 @@ def build_snapshot(bonds_all: list[Bond], quotes_day: pd.DataFrame, date, cfg: C
     bid, ask, last, vol = col("bid"), col("ask"), col("last"), col("volume")
     two_sided = np.isfinite(bid) & np.isfinite(ask) & (ask >= bid)
     clean_mid = np.where(two_sided, (bid + ask) / 2, np.nan)
+    if getattr(cfg, "price_field", "mid") == "last":  # seçilen kaynağın PX_LAST'ı (Excel kontrolüyle aynı fiyat)
+        clean_mid = np.where(np.isfinite(last), last, clean_mid)
     if cfg.use_last_if_no_quote:
         clean_mid = np.where(np.isnan(clean_mid), last, clean_mid)
     dirty_mid = clean_mid + acc

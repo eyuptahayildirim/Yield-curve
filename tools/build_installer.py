@@ -52,7 +52,8 @@ def build_bat() -> None:
 # kurulum/ dışarıda: kurulum dosyası kendi içine gömülmesin
 EXCLUDE_DIRS = {".git", "data", "output", "data_synthetic", "output_synthetic", "dist", "kurulum", "__pycache__",
                 ".venv", "venv"}
-EXCLUDE_SUFFIX = {".pyc"}
+EXCLUDE_SUFFIX = {".pyc", ".xlsx", ".png", ".jpg"}  # ikili dosyalar gömülmez (Fiyat_Kontrol.xlsx kurulumda üretilir)
+PRESERVE_FILES = ["settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"]
 
 
 def project_files() -> list[Path]:
@@ -70,6 +71,30 @@ def project_files() -> list[Path]:
             continue
         keep.append(p)
     return sorted(keep, key=lambda p: str(p.relative_to(ROOT)))
+
+
+def shipped_hashes() -> dict:
+    """Korunan dosyaların depoda daha önce yayımlanmış bütün sürümlerinin sha256 özetleri.
+    Kullanıcının dosyası bunlardan biriyle birebir aynıysa elle değiştirilmemiştir: güncellenebilir."""
+    import hashlib
+
+    out = {}
+    for rel in PRESERVE_FILES:
+        try:
+            revs = subprocess.run(["git", "log", "--format=%H", "--", rel], cwd=ROOT, capture_output=True,
+                                  text=True, check=True).stdout.split()
+        except Exception:
+            revs = []
+        hs = set()
+        for h in revs:
+            try:
+                data = subprocess.run(["git", "show", f"{h}:{rel}"], cwd=ROOT, capture_output=True,
+                                      check=True).stdout
+                hs.add(hashlib.sha256(data).hexdigest())
+            except Exception:
+                pass
+        out[rel] = sorted(hs)
+    return out
 
 
 def embed(path: Path) -> str:
@@ -100,7 +125,8 @@ Seçenekler
 Ne yapar
     1) Hedef klasörü ve içindeki dibs_curve/, data/, output/, tools/ klasörlerini oluşturur.
     2) Proje dosyalarını yazar. Sizin düzenlediğiniz settings.py, universe.csv, events.csv ve
-       ppk_scenarios.csv zaten varsa ÜZERİNE YAZMAZ; yeni sürümü yanına *.yeni olarak koyar.
+       ppk_scenarios.csv zaten varsa ÜZERİNE YAZMAZ; yeni sürümü yanına *.yeni olarak koyar
+       (hiç değiştirmediyseniz yeni sürümle günceller). Fiyat_Kontrol.xlsx şablonunu üretir.
     3) Python paketlerinden yalnızca EKSİK ya da ÇOK ESKİ olanları pip ile kurar; Anaconda'da
        zaten kurulu olan paketlere dokunmaz. Bloomberg API'yi (blpapi) kurulu değilse kurar.
     4) .bat dosyalarının kullanacağı python.exe yolunu _ortam.bat dosyasına yazar.
@@ -115,6 +141,7 @@ Bu dosya düz metindir. İçindeki bütün proje dosyaları aşağıda satır sa
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import os
 import subprocess
@@ -124,6 +151,10 @@ from pathlib import Path
 VERSION = "__VERSION__"
 BUILT = "__BUILT__"
 PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
+# Önceki sürümlerin bu dosyalarının özetleri: sizinki bunlardan biriyle aynıysa (hiç
+# değiştirmediyseniz) yeni sürümle güncellenir; değiştirdiyseniz korunur.
+SHIPPED_HASHES: dict = __HASHES__
+OBSOLETE = ["4_Bloomberg_Canli.bat"]  # eski sürümlerden kalan, artık kullanılmayan dosyalar
 EMPTY_DIRS = ["data", "output"]
 BLPAPI_INDEX = "https://blpapi.bloomberg.com/repository/releases/python/simple/"
 
@@ -161,7 +192,8 @@ def write_files(target: Path) -> tuple[int, list[str]]:
         path.parent.mkdir(parents=True, exist_ok=True)
         if rel in PRESERVE and path.exists():
             old = path.read_text(encoding="utf-8", errors="replace")
-            if old != content:
+            unchanged = hashlib.sha256(path.read_bytes()).hexdigest() in SHIPPED_HASHES.get(rel, [])
+            if old != content and not unchanged:
                 with open(path.with_name(path.name + ".yeni"), "w", encoding="utf-8", newline="") as f:
                     f.write(content)
                 kept.append(rel)
@@ -171,6 +203,11 @@ def write_files(target: Path) -> tuple[int, list[str]]:
         written += 1
     for d in EMPTY_DIRS:
         (target / d).mkdir(parents=True, exist_ok=True)
+    for rel in OBSOLETE:
+        try:
+            (target / rel).unlink()
+        except OSError:
+            pass
     return written, kept
 
 
@@ -299,16 +336,22 @@ def main() -> int:
         elif ask("Bloomberg API (blpapi) kurulsun mu? (Terminal'in olduğu bilgisayarda gerekli)", True, a.evet):
             ok = pip_install([f"--index-url={BLPAPI_INDEX}", "blpapi"], target)
             say("  blpapi kuruldu." if ok else "  blpapi kurulamadı — daha sonra 1_Paketleri_Kur.bat ile deneyin.")
+    # Fiyat kontrol Excel şablonu (ikili dosya olduğu için bu dosyaya gömülmez; burada üretilir)
+    if not (target / "Fiyat_Kontrol.xlsx").exists() and ortam.installed_version("openpyxl"):
+        rc = subprocess.call([sys.executable, "fiyat_kontrol.py", "--sablon"], cwd=str(target))
+        if rc != 0:
+            say("  Fiyat_Kontrol.xlsx üretilemedi; daha sonra: python fiyat_kontrol.py --sablon")
     if a.demo or ask("Sentetik veriyle deneme çalıştırılsın mı? (yaklaşık 1 dakika)", False, a.evet):
         say("  Deneme çalışıyor ...")
         rc = subprocess.call([sys.executable, "demo_synthetic.py"], cwd=str(target))
         say("  Deneme bitti: output_synthetic/ klasörüne bakın." if rc == 0 else "  Deneme hata verdi (yukarıya bakın).")
 
     say("\nSıradaki adımlar (.bat dosyalarına çift tıklayın; hepsi Anaconda'yı _ortam.bat ile açar):")
-    say("  1) universe.csv  -> her satıra bir DİBS ISIN'i")
-    say("  2) settings.py   -> pricing_source (ALLQ'dan), anchor_ticker (TLREF), valör")
+    say("  1) universe.csv  -> her satıra bir DİBS ISIN'i (Not Defteri ya da Excel)")
+    say("  2) settings.py   -> sec_template (Excel'deki BDP formatı), anchor_ticker (TLREF), valör")
     say("  3) Kontrol       -> 5_Kontrol.bat — bağlantı ve veri doğru mu")
     say("  4) Çalıştırma    -> 3_Bloomberg_Gun_Sonu.bat")
+    say("  5) Fiyat kontrol -> 4_Fiyat_Kontrol.bat (ISL1 -> BGN -> BVAL seçimini Excel'de BDP ile karşılaştırır)")
     say("  Ayrıntılar README.md dosyasında.")
     if not a.acma:
         open_folder(target)
@@ -335,7 +378,9 @@ def main():
     body = "\n".join(embed(p) for p in files)
     built = dt.date.today().isoformat()
     # önce sürüm/tarih, en son dosyalar: gömülen dosyalardaki yer tutucular bozulmasın
-    text = TEMPLATE.replace("__VERSION__", version).replace("__BUILT__", built).replace("__FILES__", body, 1)
+    hashes = "{\n" + "".join(f"    {k!r}: {v!r},\n" for k, v in shipped_hashes().items()) + "}"
+    text = (TEMPLATE.replace("__VERSION__", version).replace("__BUILT__", built).replace("__HASHES__", hashes, 1)
+            .replace("__FILES__", body, 1))
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(text, encoding="utf-8", newline="\n")
     build_bat()

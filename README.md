@@ -2,91 +2,189 @@
 
 Bloomberg verisiyle nominal DİBS eğrisini kurar ve desk için şu çıktıları üretir:
 
-1. **Fiyatlama/hedge eğrisi:** Gösterge tahvillere oturur. Kısa ucu PPK tarihlerinde basamak yapar.
-2. **Eğri bulutu (Kalman filtresi):** Eğri tek bir çizgi değil, bir olasılık dağılımıdır. Her vade
-   ve her seri için belirsizlik bandı verir: göstergede dar, veri boşluğunda ve bayat seride geniş.
-   PPK günlerinde bulut genişler, karardan sonra daralır.
-3. **Rich/cheap tablosu:** Her serinin spread'ini, z-skorunu, yarı ömrünü, makasını, bulut
-   belirsizliğini, carry ve roll-down değerini gösterir. Sinyaller burada üretilir.
-4. **Likit olmayan seri fiyatı:** Eğri + serinin kendi spread'i; %90 bant ile.
-5. **Olay takvimi:** TCMB doğrudan alımları (APİ portföyü), Hazine geri alımları ve rejim
-   değişiklikleri (ör. stopaj kararı) modele girer.
-6. **PPK senaryoları:** Piyasanın ima ettiği karar olasılıkları, politika faizi yolu dağılımı ve
-   her karar sonucu için seri bazında kâr/zarar.
+1. **Fiyatlama/hedge eğrisi:** Gösterge tahvillere oturur; kısa ucu PPK tarihlerinde basamak yapar.
+2. **Eğri bulutu (Kalman filtresi):** Her vade ve seri için belirsizlik bandı: göstergede dar,
+   veri boşluğunda ve bayat seride geniş; PPK günlerinde genişler, karardan sonra daralır.
+3. **Rich/cheap tablosu:** Spread, z-skor, yarı ömür, makas, belirsizlik, carry ve roll-down; sinyaller.
+4. **Likit olmayan seri fiyatı:** Eğri + serinin kendi spread'i, %90 bantla.
+5. **Olay takvimi:** TCMB doğrudan alımları (APİ portföyü), Hazine geri alımları, rejim değişiklikleri.
+6. **PPK senaryoları:** İma edilen karar olasılıkları, faiz yolu dağılımı, sonuç başına seri K/Z.
 7. **KRD/DV01:** 1 milyon TL nominal başına, vade dilimi bazında risk.
+8. **Fiyat kontrol Excel'i:** Python'un çektiği fiyatları, aynı kuralı uygulayan Bloomberg BDP
+   formülleriyle satır satır karşılaştırır.
 
-Bunlara ek olarak **backtest** ve **kalibrasyon** sayfaları var: fiyatlama hatası, sinyallerin
-maliyet sonrası getirisi ve belirsizlik bantlarının gerçekte tutup tutmadığı.
+Ayrıca **backtest** ve **kalibrasyon** sayfaları: fiyatlama hatası, sinyallerin maliyet sonrası
+getirisi, belirsizlik bantlarının gerçekte tutup tutmadığı.
 
-## Kurulum
+---
 
-Gereksinim: **Python 3.9 veya üstü**. Anaconda 2022.05 (Python 3.9.12) ile gelen paket
-sürümleriyle uçtan uca test edildi; o Anaconda'da ek paket kurmak gerekmez.
+## 1. Kurulum (adım adım)
 
-**Tek dosyayla (önerilen):** Depodaki `kurulum/` klasöründen iki dosyayı indirip aynı klasöre koyun:
-`dibs_kurulum.py` ve `Kurulumu_Baslat.bat`. Sonra **`Kurulumu_Baslat.bat`** dosyasına çift tıklayın.
-Bu dosya Anaconda'yı kendisi bulur, `conda activate` yapar ve kurulumu Anaconda'nın
-`python.exe`'siyle çalıştırır. Elle çalıştırmak isterseniz:
+Gereksinim: Windows, **Anaconda** (Python 3.9 veya üstü; Anaconda 2022.05 / Python 3.9.12 ile
+test edildi) ve fiyat çekmek için Bloomberg Terminal'in açık olduğu bilgisayar.
+
+**Adım 1 — İki dosyayı indirin.** Bu depodaki `kurulum/` klasöründen:
+
+- `Kurulumu_Baslat.bat`
+- `dibs_kurulum.py`
+
+(GitHub'da dosyayı açıp sağ üstteki **Download raw file** düğmesiyle.) İkisini **aynı klasöre**
+koyun, örneğin `C:\Users\KULLANICI\Desktop\DIBS`.
+
+**Adım 2 — `Kurulumu_Baslat.bat` dosyasına çift tıklayın.** Bu dosya sizin `.bat`
+dosyalarınızla aynı yöntemi kullanır: Anaconda'yı bulur, `conda activate` yapar ve kurulumu
+Anaconda'nın `python.exe`'siyle çalıştırır. Kurulum sırasıyla şunları sorar/yapar:
+
+1. **Kurulum klasörü:** Enter'a basarsanız yanına `Yield-curve` klasörü açılır.
+2. **Dosyalar** yazılır; `data/` ve `output/` klasörleri açılır.
+3. **Python paketleri:** Yalnızca eksik ya da çok eski olanlar kurulur. Anaconda 2022.05'te
+   hepsi zaten var; pip hiç çalışmaz, Anaconda paketlerinize dokunulmaz.
+4. **Bloomberg API (blpapi):** Kurulu değilse kurmayı önerir (Terminal'in olduğu makinede gerekli).
+5. **`Fiyat_Kontrol.xlsx`** şablonu üretilir.
+6. **Deneme:** İsterseniz sentetik veriyle (Bloomberg'siz) bir deneme çalışır (~1 dakika).
+7. Bitince klasör açılır.
+
+Elle çalıştırmak isterseniz (aynı şey):
 
 ```bat
 call C:\Users\KULLANICI\Anaconda3\Library\bin\conda activate
 "C:\Users\KULLANICI\Anaconda3\python.exe" dibs_kurulum.py
 ```
 
-Kurulum dosyası yanına `Yield-curve` klasörünü açar; içine kodu, `data/` ve `output/`
-klasörlerini ve Windows kısayollarını yazar. Python paketlerinden **yalnızca eksik ya da çok eski
-olanları** kurar; Anaconda'da zaten kurulu paketlere dokunmaz. Daha önce bir kurulum Anaconda
-paketlerini pip ile yükselttiyse bunu söyler ve eski sürümlere dönme komutunu verir (aynı uyarı
-`5_Kontrol.bat` çıktısında da var). Bitince klasörü açar. Sonradan yeni sürümü aynı yere
-kurarsanız düzenlediğiniz `settings.py`, `universe.csv`, `events.csv` ve `ppk_scenarios.csv`
-korunur; yeni şablonlar yanlarına `.yeni` uzantısıyla konur. Kodda değişiklik yaptıktan sonra
-kurulum dosyalarını `python tools/build_installer.py` ile yeniden üretin.
+**Adım 3 — Klasördeki kısayollar.** Hepsine çift tıklanır. Her biri önce `_ortam.bat`'ı
+çağırır (Anaconda + `conda activate`), sonra programı `python.exe`'nin tam yoluyla çalıştırır.
 
-**Windows kısayolları** (klasörde çift tıklayın). Hepsi önce `_ortam.bat`'ı çağırır: o da
-Anaconda'yı `conda activate` ile açar ve programı `python.exe`'nin tam yoluyla çalıştırır.
-Kurulum, kendisini çalıştıran `python.exe`'nin yolunu `_ortam.bat` içindeki `PY_FIXED`
-satırına yazar. Başka bir Python kullanmak isterseniz o satırı Not Defteri ile değiştirin.
+| Dosya | Ne yapar | Ne zaman |
+|---|---|---|
+| `1_Paketleri_Kur.bat` | Eksik Python paketlerini ve blpapi'yi kurar (kurulu olanları yükseltmez) | Kurulumda paket hatası olduysa |
+| `2_Deneme_Sentetik.bat` | Bloomberg'siz deneme, `output_synthetic/` açılır | Kurulumdan sonra bir kez |
+| `3_Bloomberg_Gun_Sonu.bat` | Bloomberg'den çeker, eğriyi ve raporları üretir, `output/` açılır | Her gün |
+| `4_Fiyat_Kontrol.bat` | Yalnızca bugünün fiyatlarını çeker, fiyat kontrol Excel'ini yazar (hızlı) | Fiyatlardan şüphelendiğinizde |
+| `5_Kontrol.bat` | Kurulumu, Bloomberg bağlantısını ve veriyi kontrol eder | İlk kurulumda ve sorun olduğunda |
 
-| Dosya | Ne yapar |
+**Güncelleme:** Yeni sürümün iki dosyasını indirip aynı şekilde aynı klasöre kurun. Sizin
+değiştirdiğiniz `settings.py`, `universe.csv`, `events.csv`, `ppk_scenarios.csv` ve
+`Fiyat_Kontrol.xlsx` korunur; yeni şablonlar yanlarına `.yeni` uzantısıyla konur (hiç
+değiştirmediğiniz dosyalar yeni sürümle güncellenir).
+
+**Sorun giderme**
+
+- *"Python (Anaconda) bulunamadı"*: `_ortam.bat`'ı Not Defteri ile açın ve `PY_FIXED` satırına
+  `python.exe`'nin yolunu yazın: `set "PY_FIXED=C:\Users\KULLANICI\Anaconda3\python.exe"`.
+  (Kurulum bu satırı zaten kendisi doldurur.)
+- *blpapi kurulamadı*: Şirket proxy'si engelliyor olabilir; BT ekibinden
+  `pip install --index-url=https://blpapi.bloomberg.com/repository/releases/python/simple/ blpapi`
+  komutunu çalıştırmalarını isteyin.
+- *Kontrolde "Anaconda paketleri pip ile değiştirilmiş" uyarısı*: Eski bir kurulum numpy/pandas'ı
+  yükseltmiş demektir. Diğer programlarınız çalışıyorsa sorun yok; bozulduysa uyarıdaki komutla
+  Anaconda'nın sürümlerine dönün.
+
+---
+
+## 2. İlk ayarlar (bir kez)
+
+1. **`universe.csv`** — her satıra bir ISIN (Not Defteri ya da Excel). TL cinsi Hazine
+   kâğıtlarının tamamını koyabilirsiniz (Terminal'de `SRCH` ile listeleyip ISIN sütununu
+   yapıştırın). TÜFE'li, değişken faizli ve `TRD` önekli kira sertifikaları otomatik ayrılır.
+2. **`settings.py`** (Not Defteri ile):
+   - `sec_template` — Bloomberg kimliği. Excel'de `=BDP("TRB100227T13 BGN ISIN";"PX_LAST")`
+     çalışıyorsa varsayılan `"{isin} {pcs} ISIN"` doğrudur. Başka bir format kullanıyorsanız onu yazın
+     (`5_Kontrol.bat` yanlışsa hangi formatın çalıştığını söyler).
+   - `price_sources` — fiyat kaynağı sırası, varsayılan `("ISL1", "BGN", "BVAL")` (bkz. bölüm 4).
+   - `anchor_ticker` — TLREF'in Bloomberg tickerı (Terminal'de doğrulayın).
+   - `settle_lag_days` — valör; `5_Kontrol.bat` Bloomberg'le aynı değilse doğru değeri söyler.
+3. **`5_Kontrol.bat`** çalıştırın. `HATA` satırı kalmayana kadar düzeltin (bölüm 5).
+
+---
+
+## 3. Günlük kullanım
+
+1. Bloomberg Terminal açık ve oturum açık olsun.
+2. TCMB doğrudan alım ya da Hazine geri alım duyurusu olduysa **`events.csv`**'ye ekleyin (bölüm 6).
+3. **`3_Bloomberg_Gun_Sonu.bat`** çalıştırın. `output/` klasöründe:
+   - `dibs_egri_<tarih>.xlsx` — ana rapor (sayfalar aşağıda)
+   - `dibs_egri_<tarih>.png`, `dibs_bulut_<tarih>.png`, `dibs_egri_gecmis_<tarih>.png` — grafikler
+   - `fiyat_kontrol_<tarih>.xlsx` — modelin kullandığı fiyatların kontrolü (bölüm 4)
+4. Bakılacaklar: `Özet` sayfasındaki fiyatlama eğrisi hatası (RMSE) birkaç bp olmalı, 15 bp'yi
+   aşıyorsa veriye bakın. `RichCheap` sayfası sinyaller, `LikitOlmayan` sayfası bayat serilerin
+   adil fiyatı. `BT_Kalibrasyon`'daki kapsama oranları nominale yakın olmalı.
+5. Fiyatlardan şüphelenirseniz `fiyat_kontrol_<tarih>.xlsx`'i açın ya da gün içinde
+   **`4_Fiyat_Kontrol.bat`** çalıştırın (yalnızca fiyatları çeker, eğri kurmaz, birkaç saniye).
+
+Çekilen veri `data/` klasörüne CSV olarak kaydedilir (`fiyat_secimi_<tarih>.csv` dahil). Bu
+klasör ve `output/` git'e eklenmez: Bloomberg verisini depoya koymak veri lisansı açısından sorun
+olabilir.
+
+---
+
+## 4. Fiyatlar nasıl seçiliyor: ISL1 → BGN → BVAL
+
+Her seri için, Excel'deki `=BDP("<ISIN> <KAYNAK> ISIN";"PX_LAST")` mantığıyla:
+
+1. **ISL1**'in `LAST_UPDATE_DT`'si **bugün** ve `PX_LAST`'ı doluysa → ISL1 fiyatı.
+2. Değilse **BGN**'in `LAST_UPDATE_DT`'si bugün ve `PX_LAST`'ı doluysa → BGN fiyatı.
+3. Değilse → **BVAL** fiyatı (tarihine bakılmaz). O da yoksa seri o gün fiyatsız kalır (`YOK`).
+
+Fiyat = seçilen kaynağın `PX_LAST`'ı; alış/satış aynı kaynaktan alınır ve yalnızca makas/ağırlık
+için kullanılır. Kaynak sırası `settings.py > price_sources`'tan değiştirilebilir.
+
+**Geçmiş günler** (z-skor, backtest için) BDH ile aynı sırayla seçilir. Geçmişte
+`LAST_UPDATE_DT` olmadığından bir kaynağın o günkü fiyatı şu durumda "güncellenmemiş" sayılır:
+o gün için fiyat yok, ya da fiyat/alış/satış bir önceki günle aynı ve hacim yok (taşınmış fiyat).
+
+**Fiyat kontrol Excel'i** (`output/fiyat_kontrol_<tarih>.xlsx`, `3_` ve `4_` ile üretilir).
+Bloomberg açıkken Excel'de açın. Her satırda:
+
+| Sütunlar | İçerik |
 |---|---|
-| `1_Paketleri_Kur.bat` | Eksik Python paketlerini ve Bloomberg API'yi kurar (kurulu olanları yükseltmez) |
-| `2_Deneme_Sentetik.bat` | Sentetik veriyle denemeyi çalıştırır, sonuç klasörünü açar |
-| `3_Bloomberg_Gun_Sonu.bat` | Bloomberg gün sonu verisiyle eğriyi kurar, `output/` klasörünü açar |
-| `4_Bloomberg_Canli.bat` | Bugünün satırını anlık kotasyonlarla kurar |
-| `5_Kontrol.bat` | Kurulumu ve Bloomberg verisini kontrol eder (aşağıya bakın) |
+| ISIN, Ad | Seri |
+| ISL1 / BGN / BVAL: son güncelleme, PX_LAST | Canlı `BDP` formülleri |
+| Excel'in seçimi: kaynak, fiyat, fiyat tarihi | Yukarıdaki kural, Excel formülüyle (`EĞER`/`BUGÜN`) |
+| Python'un seçimi: kaynak, fiyat, fiyat tarihi | Programın çektiği ve modelde kullandığı değerler |
+| fark, durum | `AYNI` (yeşil) / `KAYNAK FARKLI` / `FİYAT FARKLI` (kırmızı) |
 
-**Elle:**
+Python verisi çekildikten sonra ISL1'de yeni işlem olduysa küçük fiyat farkı normaldir; dosyayı
+aynı gün açın. `Python_Detay` sayfasında Python'un her kaynaktan gördüğü değerler ve seçim nedeni
+("ISL1 son güncelleme 08.12.2026; BGN bugün güncellenmiş") var.
 
-```bash
-pip install -r requirements.txt
-# Bloomberg API (sadece Terminal'in açık olduğu makinede gerekir):
-pip install --index-url=https://blpapi.bloomberg.com/repository/releases/python/simple/ blpapi
-```
+**`Fiyat_Kontrol.xlsx`** (kurulum klasöründe) aynı formüllerin boş şablonudur: A sütununa
+istediğiniz ISIN'leri yazıp elle kontrol edebilirsiniz. `settings.py`'de `sec_template`'i
+değiştirirseniz şablonu yeniden üretin: `python fiyat_kontrol.py --sablon --uzerine-yaz`.
 
-## Bloomberg ile ilk çalıştırma
+Formüller `#NAME?` gösterirse: Bloomberg sekmesi → **Refresh Workbooks**. Düzelmezse `Ctrl+H` ile
+`=` karakterini `=` ile değiştirin (formüller yeniden girilir).
 
-1. **`universe.csv`** dosyasına her satıra bir ISIN yazın. TL cinsi Hazine kâğıtlarının tamamını
-   koyabilirsiniz (örneğin Terminal'de `SRCH` ile listeleyip ISIN sütununu dışa aktarın).
-   TÜFE'ye endeksli ve değişken faizli kâğıtlar otomatik olarak ayrılır. `TRD` önekli kira
-   sertifikaları da dışarıda bırakılır.
-2. **`settings.py`** dosyasında şu üç ayarı kontrol edin:
-   - `pricing_source`: Bir DİBS açıp `ALLQ <GO>` ekranında hangi kaynağın dolu olduğuna bakın
-     (BİST, banka kotasyonları, BGN...) ve kodunu yazın. Eğrinin kalitesini en çok bu ayar belirler.
-   - `sec_template`: Excel'de `=BDP("/isin/TRT...@BGN","NAME")` çalışıyorsa varsayılan şablon doğrudur.
-   - `anchor_ticker`: TLREF'in Bloomberg tickerını Terminal'de doğrulayıp yazın.
-3. Çalıştırın:
+---
 
-```bash
-python run_bloomberg.py            # gün sonu verisiyle (geçmiş + bugün)
-python run_bloomberg.py --live     # bugünün satırı anlık BDP kotasyonlarıyla
-python run_bloomberg.py --no-backtest   # hızlı: sadece bugünkü tablolar
-```
+## 5. Kontrol: çalışıyor mu, veri doğru mu? (`5_Kontrol.bat`)
 
-Çekilen veri `data/` klasörüne CSV olarak kaydedilir. Aynı veriyle tekrar çalıştırmak için
-`python run_csv.py --data data` kullanabilirsiniz. Bu klasör ve `output/` git'e eklenmez
-(`.gitignore`): Bloomberg verisini depoya koymak veri lisansı açısından sorun olabilir.
+Sonuç ekrana yazılır ve `output/kontrol_<tarih>.xlsx`'e kaydedilir; her satır OK, UYARI ya da HATA.
 
-## Elle tutulan iki dosya
+1. Python, paketler, blpapi; Anaconda paketleri sonradan pip ile değiştirilmiş mi.
+2. Bloomberg bağlantısı; `universe.csv`'deki her ISIN tanınıyor mu. Kimlik formatı
+   (`sec_template`) hiç çalışmıyorsa başka formatları dener ve çalışanı söyler.
+3. Bugünün fiyatları: kaç seri ISL1/BGN/BVAL'den geldi, hiç gelmeyen kaynak var mı, serilerin
+   yarısından fazlası BVAL'e düştüyse uyarı. `fiyat_kontrol_<tarih>.xlsx` de yazılır.
+4. Her seride tür, kupon, vade, fiyat ve fiyat tarihi; bozuk ya da bayat fiyatlar. Modelin hesabı
+   Bloomberg'inkiyle (seçilen kaynağın getirisiyle) aynı valörde karşılaştırılır:
+   - **İşlemiş faiz** tutmuyorsa kupon takvimi ya da valör yanlıştır.
+   - **Getiri** farkı bütün serilerde aynıysa yalnızca bileşik/basit getiri farkıdır; tek seride
+     farklıysa o serinin fiyatı ya da kuponu yanlıştır.
+   - **Valör** farklıysa doğru `settle_lag_days` değerini söyler.
+5. Çıpa (TLREF) tickerı veri döndürüyor mu.
+6. Son 30 günde her serinin kaç gün iki yönlü kotasyonu var, hangi kaynaktan.
+7. Bugünkü verilerle eğri kurulur; eğriden 50 bp'den fazla sapan seriler listelenir (çoğu zaman
+   yanlış kaynak, bayat fiyat ya da yanlış ISIN).
+
+Bloomberg'siz: `python kontrol.py --csv data` daha önce çekilmiş veriyi kontrol eder.
+
+**Elle çapraz kontrol** (ilk kurulumda 2–3 seri): Terminal'de seriyi açın. `ALLQ` ekranındaki
+fiyatları fiyat kontrol Excel'iyle, `DES` ekranındaki kupon ve vadeyi kontrol raporuyla, `YAS`
+ekranındaki getiriyi raporla karşılaştırın.
+
+---
+
+## 6. Elle tutulan iki dosya
 
 **`events.csv` — olay takvimi.** TCMB doğrudan alım duyurularını (ISIN, kabul edilen net tutar,
 ortalama bileşik getiri) buraya ekleyin. Şema ve örnekler dosyanın içinde:
@@ -107,49 +205,33 @@ date,isin,type,amount_mn,yield_pct,note
 **`ppk_scenarios.csv` — desk'in PPK görüşü (isteğe bağlı).** Her toplantı için olası kararlar ve
 olasılıkları. Dosya boşsa bir sonraki toplantı için sürpriz ızgarası (−200…+100 bp) kullanılır.
 
-## Çalışıyor mu, veri doğru mu? (kontrol)
+---
+
+## 7. Komut satırından (isteğe bağlı)
+
+`.bat` dosyalarının yaptığı her şey komutla da yapılabilir (Anaconda Prompt'ta, kurulum klasöründe):
 
 ```bash
-python kontrol.py              # Bloomberg'e bağlanıp kontrol eder (Windows: 5_Kontrol.bat)
-python kontrol.py --csv data   # daha önce çekilmiş veriyi Bloomberg'siz kontrol eder
+python run_bloomberg.py                 # = 3_Bloomberg_Gun_Sonu.bat (geçmiş + bugün)
+python run_bloomberg.py --no-backtest   # hızlı: yalnızca bugünkü tablolar
+python fiyat_kontrol.py                 # = 4_Fiyat_Kontrol.bat
+python fiyat_kontrol.py --sablon        # Bloomberg'siz Fiyat_Kontrol.xlsx şablonu
+python kontrol.py                       # = 5_Kontrol.bat
+python kontrol.py --csv data            # çekilmiş veriyi Bloomberg'siz kontrol
+python run_csv.py --data data           # çekilmiş veriyle modeli yeniden çalıştır
+python demo_synthetic.py                # = 2_Deneme_Sentetik.bat
+pip install -r requirements.txt         # = 1_Paketleri_Kur.bat
 ```
 
-Sonuç ekrana yazılır ve `output/kontrol_<tarih>.xlsx` dosyasına kaydedilir. Her satır
-OK, UYARI ya da HATA olarak işaretlenir. Kontrol edilenler:
+`demo_synthetic.py` **sentetik** (gerçek olmayan) bir piyasa üretir, modeli uçtan uca çalıştırır
+ve bilinen doğru değerleri ne kadar geri bulduğunu `output_synthetic/dogrulama_SENTETIK.txt`'e yazar.
 
-1. Python, paketler ve Bloomberg API kurulu mu.
-2. Bloomberg'e bağlanılıyor mu; `universe.csv`'deki her ISIN tanınıyor mu.
-3. Her seride tür, kupon, vade, alış/satış/son fiyat; bozuk (alış > satış), olağandışı ya da
-   bayat fiyatlar.
-4. Modelin hesabı Bloomberg'in hesabıyla, aynı valörde karşılaştırılır:
-   - **İşlemiş faiz** tutmuyorsa kupon takvimi ya da valör yanlıştır.
-   - **Getiri** farkı bütün serilerde aynıysa bu yalnızca bileşik/basit getiri farkıdır ve sorun
-     değildir. Tek bir seride farklıysa o serinin fiyatı ya da kuponu yanlıştır.
-   - **Valör** Bloomberg'den farklıysa araç doğru `settle_lag_days` değerini söyler.
-5. Çıpa (TLREF) tickerı veri döndürüyor mu.
-6. Son 30 günde her serinin kaç gün iki yönlü kotasyonu var.
-7. Bugünkü verilerle eğri kurulur ve eğriden 50 bp'den fazla sapan seriler listelenir. Bu çoğu
-   zaman yanlış fiyat kaynağı, bayat fiyat ya da yanlış ISIN demektir.
+Geliştirme: Kodda değişiklik yaptıktan sonra kurulum dosyalarını `python tools/build_installer.py`
+ile yeniden üretin (`kurulum/dibs_kurulum.py`, `kurulum/Kurulumu_Baslat.bat`).
 
-**Elle çapraz kontrol** (ilk kurulumda 2–3 seri için önerilir): Terminal'de seriyi açın
-(`<ISIN> Govt <GO>`). `ALLQ` ekranındaki alış/satışı rapordaki `RichCheap` sayfasıyla, `DES`
-ekranındaki kupon ve vadeyi kontrol raporuyla, `YAS` ekranındaki getiriyi raporla karşılaştırın.
+---
 
-**Günlük raporda bakılacaklar:** `Özet` sayfasındaki fiyatlama eğrisi hatası (RMSE) birkaç bp
-olmalı; 15 bp'yi aşıyorsa veriye bakın. `BT_Kalibrasyon` sayfasındaki kapsama oranları nominale
-yakın olmalı. `PPK_ima` sayfasındaki ima edilen kararlar piyasa beklentileriyle uyumlu olmalı.
-
-## Bloomberg'siz deneme
-
-```bash
-python demo_synthetic.py
-```
-
-Bu komut **sentetik** (gerçek olmayan) bir piyasa üretir, modeli uçtan uca çalıştırır ve modelin
-bilinen doğru değerleri ne kadar geri bulduğunu `output_synthetic/dogrulama_SENTETIK.txt`
-dosyasına yazar.
-
-## Excel çıktısı (`output/dibs_egri_<tarih>.xlsx`)
+## 8. Ana rapor sayfaları (`output/dibs_egri_<tarih>.xlsx`)
 
 | Sayfa | İçerik |
 |---|---|
@@ -247,6 +329,8 @@ Bunlar gerçek piyasa sonuçları değil, kodun doğru çalıştığını göste
 ## Bilinen sınırlamalar ve sıradaki adımlar
 
 - Türkiye resmi tatilleri valör hesabına dahil değil. Hesap yalnızca hafta sonunu atlıyor.
+- Geçmiş günlerde kaynak seçimi (ISL1 → BGN → BVAL) yaklaşıktır: BDH'de `LAST_UPDATE_DT` olmadığı için
+  "bugün güncellenmiş" yerine "önceki günden taşınmamış" ölçütü kullanılır. Bugünkü seçim kesindir.
 - TCMB alım duyuruları `events.csv`'ye elle girilir; haber akışından otomatik çekme henüz yok.
 - Kalman ayarları sentetik veride kalibre edildi. Gerçek veride `BT_Kalibrasyon` sayfasındaki
   kapsama oranları nominalden belirgin saparsa `kf_q_bp_day` ve `kf_dev_sd_bp` ayarlanmalı.

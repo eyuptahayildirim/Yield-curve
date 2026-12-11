@@ -7,12 +7,15 @@ CFG = Config(
     # Bloomberg bağlantısı (Terminal'in çalıştığı makinede varsayılanlar genelde doğrudur)
     bbg_host="localhost",
     bbg_port=8194,
-    # Fiyat kaynağı: Terminal'de bir DİBS'i açıp ALLQ <GO> ile hangi kaynakların (BİST, banka
-    # kotasyonları, BGN, BVAL...) dolu olduğuna bakın ve buraya kodunu yazın. None = varsayılan.
-    pricing_source=None,
-    # Kimlik şablonu: Excel'de =BDP("...","NAME") ile çalıştığını gördüğünüz formatı kullanın.
-    sec_template="/isin/{isin}@{pcs}",
-    sec_template_no_pcs="/isin/{isin}",
+    # Bloomberg kimliği: Excel'de =BDP("TRB100227T13 BGN ISIN";"PX_LAST") şeklinde çalışan format.
+    # {isin} ve {pcs} (fiyat kaynağı) doldurulur. Excel'inizde başka bir format çalışıyorsa
+    # (ör. "/isin/{isin}@{pcs}") onu yazın; 5_Kontrol.bat hangi formatın çalıştığını da dener.
+    sec_template="{isin} {pcs} ISIN",
+    # Fiyat kaynağı sırası: her seri için ISL1'in LAST_UPDATE_DT'si bugünse ISL1, değilse BGN'nin
+    # LAST_UPDATE_DT'si bugünse BGN, o da değilse BVAL. Fiyat = seçilen kaynağın PX_LAST'ı.
+    price_sources=("ISL1", "BGN", "BVAL"),
+    static_source="BGN",  # kupon/vade gibi sabit bilgilerin çekildiği kaynak
+    price_field="last",  # modelin fiyatı: seçilen kaynağın PX_LAST'ı ("mid" = alış-satış ortası)
     # Gecelik çıpa (TLREF) tickerı — Terminal'de doğrulayıp yazın. None = ilk segment tahmin edilir.
     anchor_ticker=None,
     settle_lag_days=0,  # T+0
