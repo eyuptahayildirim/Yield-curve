@@ -342,7 +342,7 @@ def main() -> int:
             ok = pip_install([f"--index-url={BLPAPI_INDEX}", "blpapi"], target)
             say("  blpapi kuruldu." if ok else "  blpapi kurulamadı — daha sonra 1_Paketleri_Kur.bat ile deneyin.")
     # Fiyat kontrol Excel şablonu (ikili dosya olduğu için bu dosyaya gömülmez; burada üretilir)
-    if not (target / "Fiyat_Kontrol.xlsx").exists() and ortam.installed_version("openpyxl"):
+    if ortam.installed_version("openpyxl"):  # yoksa üretir; eski kimlik formatıyla yazılmışsa ISIN'leri koruyarak yeniler
         rc = subprocess.call([sys.executable, "fiyat_kontrol.py", "--sablon"], cwd=str(target))
         if rc != 0:
             say("  Fiyat_Kontrol.xlsx üretilemedi; daha sonra: python fiyat_kontrol.py --sablon")

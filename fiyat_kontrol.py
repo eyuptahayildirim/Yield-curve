@@ -22,20 +22,41 @@ TEMPLATE_FILE = ROOT / "Fiyat_Kontrol.xlsx"
 TEMPLATE_EXTRA_ROWS = 300
 
 
+def _existing_template(path: Path):
+    """Var olan şablondaki ISIN'ler ve C5 formülü (biçim kontrolü için)."""
+    from openpyxl import load_workbook
+
+    ws = load_workbook(path)["Fiyat_Kontrol"]
+    isins = [str(r[0]).strip() for r in ws.iter_rows(min_row=5, max_col=1, values_only=True) if r[0]]
+    return isins, str(ws["C5"].value or "")
+
+
 def write_template(force: bool = False) -> int:
-    from dibs_curve.fiyat_excel import write_price_check
+    from dibs_curve.fiyat_excel import excel_sec_expr, write_price_check
     from settings import CFG, load_universe
 
-    if TEMPLATE_FILE.exists() and not force:
-        print(f"{TEMPLATE_FILE.name} zaten var; dokunulmadı (yeniden üretmek için --uzerine-yaz).")
-        return 0
     try:
         isins = load_universe()
     except Exception:
         isins = []
+    if TEMPLATE_FILE.exists() and not force:
+        try:
+            old_isins, c5 = _existing_template(TEMPLATE_FILE)
+        except Exception:
+            print(f"{TEMPLATE_FILE.name} okunamadı; dokunulmadı.")
+            return 0
+        expected = excel_sec_expr(CFG.sec_template, "$A5", (CFG.sources() or [CFG.static_source])[0])
+        if expected in c5:
+            print(f"{TEMPLATE_FILE.name} güncel; dokunulmadı (yeniden üretmek için --uzerine-yaz).")
+            return 0
+        # kimlik formatı değişmiş: sizin ISIN'leriniz korunarak yeniden üretilir, eskisi yedeklenir
+        backup = TEMPLATE_FILE.with_name("Fiyat_Kontrol.eski.xlsx")
+        TEMPLATE_FILE.replace(backup)
+        isins = old_isins
+        print(f"{TEMPLATE_FILE.name} eski kimlik formatıyla yazılmıştı; {len(isins)} ISIN korunarak yeniden "
+              f"üretildi (eskisi: {backup.name}).")
     write_price_check(TEMPLATE_FILE, isins, CFG, detail=None, extra_rows=TEMPLATE_EXTRA_ROWS)
-    print(f"Şablon yazıldı: {TEMPLATE_FILE}  ({len(isins)} ISIN universe.csv'den, "
-          f"{TEMPLATE_EXTRA_ROWS} boş satır)")
+    print(f"Şablon yazıldı: {TEMPLATE_FILE}  ({len(isins)} ISIN, {TEMPLATE_EXTRA_ROWS} boş satır)")
     return 0
 
 
