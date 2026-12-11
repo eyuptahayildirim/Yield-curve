@@ -314,18 +314,22 @@ def run_bloomberg(rep: Report, today):
     from dibs_curve.bbg import BloombergClient, _classify, fetch_prices_waterfall, fetch_quotes_history
     from dibs_curve.bbg import (STALE, diagnose_source, diagnosis_text, fetch_static, identifier_help,
                                 resolve_template, waterfall_summary)
-    from settings import CFG, load_universe
+    from dibs_curve.bbg import resolve_ids
+    from dibs_curve.universe import load_universe, universe_source
+    from settings import CFG
 
     section("2) Bloomberg bağlantısı ve evren")
+    src = universe_source()
     try:
-        isins = load_universe()
+        ids = load_universe()
     except Exception as e:
-        rep.add("HATA", "universe.csv", str(e))
+        rep.add("HATA", src, str(e))
         return {}
-    if not isins:
-        rep.add("HATA", "universe.csv", "boş — her satıra bir ISIN yazın")
+    if not ids:
+        rep.add("HATA", src, "boş — A sütununa (A1 başlık) Bloomberg kimliklerini yazın")
         return {}
-    rep.add("OK", "universe.csv", f"{len(isins)} ISIN")
+    rep.add("OK", src, f"{len(ids)} kâğıt (ör. {', '.join(ids[:3])})")
+    isins = ids
     try:
         client = BloombergClient(CFG.bbg_host, CFG.bbg_port)
     except Exception as e:
@@ -337,17 +341,22 @@ def run_bloomberg(rep: Report, today):
                                f"{' -> '.join(sources)}")
     out = {}
     try:
-        res = resolve_template(client, isins, CFG, verbose=False)
+        res = resolve_template(client, ids, CFG, verbose=False)
         if res["template"] is None:
             rep.add("HATA", "kimlik formatı", identifier_help(res, CFG))
             return out
+        isins = resolve_ids(client, ids, CFG)
+        if CFG.id_map:
+            n_un = sum(1 for k in isins if k not in CFG.id_map)
+            rep.add("OK" if not n_un else "UYARI", "ISIN eşleşmesi",
+                    f"{len(CFG.id_map)} kimliğin ISIN'i bulundu" + (f"; {n_un} kimliğin ISIN'i bulunamadı" if n_un else ""))
         if res["changed"]:
             rep.add("UYARI", "kimlik formatı",
                     f"settings.py'deki sec_template ({res['configured']!r}) Bloomberg'de tanınmadı; {res['template']!r} "
-                    f"çalışıyor ve bu kontrolde o kullanıldı (örnek: {CFG.sec_id(isins[0], sources[0])}). "
+                    f"çalışıyor ve bu kontrolde o kullanıldı (örnek: {CFG.sec_id(ids[0], sources[0])}). "
                     f'settings.py\'de sec_template="{res["template"]}" yazın.')
         else:
-            rep.add("OK", "kimlik formatı", f"{CFG.sec_template!r} çalışıyor (örnek: {CFG.sec_id(isins[0], sources[0])})")
+            rep.add("OK", "kimlik formatı", f"{CFG.sec_template!r} çalışıyor (örnek: {CFG.sec_id(ids[0], sources[0])})")
         secs = [CFG.sec_id(i) for i in isins]
         raw = client.ref(secs, CHECK_FIELDS)
         raw["isin"] = raw["security"].map(dict(zip(secs, isins)))
@@ -356,10 +365,11 @@ def run_bloomberg(rep: Report, today):
             errs = {r["isin"]: r["error"] for _, r in raw.iterrows() if isinstance(r.get("error"), str)}
         bad = list(errs)
         if bad:
-            rep.add("HATA", "ISIN", f"{len(bad)} ISIN {CFG.static_source} kaynağıyla tanınmadı: {', '.join(bad[:10])}"
+            rep.add("HATA", "kimlik", f"{len(bad)} kâğıt {CFG.static_source} kaynağıyla tanınmadı: "
+                                      f"{', '.join(CFG.ident(b) for b in bad[:10])}"
                                     f"{' ...' if len(bad) > 10 else ''}.")
         else:
-            rep.add("OK", "ISIN", f"hepsi tanındı ({CFG.static_source})")
+            rep.add("OK", "kimlik", f"hepsi tanındı ({CFG.static_source})")
 
         section("3) Bugünün fiyatları: kaynak şelalesi")
         good_isins = [i for i in isins if i not in errs]

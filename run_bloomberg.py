@@ -18,11 +18,12 @@ from pathlib import Path
 import pandas as pd
 
 from dibs_curve.bbg import (BloombergClient, IdentifierError, fetch_anchor_history, fetch_prices_waterfall,
-                            fetch_quotes_history, fetch_static, identifier_help, resolve_template,
+                            fetch_quotes_history, fetch_static, identifier_help, resolve_ids, resolve_template,
                             waterfall_summary, waterfall_to_quotes)
 from dibs_curve.fiyat_excel import write_price_check
 from dibs_curve.runner import run_all
-from settings import CFG, LOOKBACK_DAYS, load_optional_inputs, load_universe
+from dibs_curve.universe import load_universe, universe_source
+from settings import CFG, LOOKBACK_DAYS, load_optional_inputs
 
 
 def main():
@@ -33,15 +34,16 @@ def main():
     ap.add_argument("--data", default="data", help="çekilen verinin CSV olarak saklanacağı klasör")
     args = ap.parse_args()
 
-    isins = load_universe()
+    ids = load_universe()
     now = dt.datetime.now()
-    print(f"{len(isins)} ISIN okunuyor; fiyat kaynağı sırası: {' -> '.join(CFG.sources())} ...")
+    print(f"{len(ids)} kâğıt ({universe_source()}); fiyat kaynağı sırası: {' -> '.join(CFG.sources())} ...")
     client = BloombergClient(CFG.bbg_host, CFG.bbg_port)
     try:
-        res = resolve_template(client, isins, CFG)
+        res = resolve_template(client, ids, CFG)
         if res["template"] is None:
             print("\nHATA: " + identifier_help(res, CFG))
             return 1
+        isins = resolve_ids(client, ids, CFG)  # model ISIN'le çalışır; Bloomberg'e kimlikle gidilir
         try:
             static = fetch_static(client, isins, CFG)
         except IdentifierError as e:

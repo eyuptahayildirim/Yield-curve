@@ -14,17 +14,25 @@ PPK_DATES_DEFAULT = [
 ]
 
 
+def fill_template(tpl: str, ident: str, pcs: str | None = None) -> str:
+    """'{id}@{pcs} Corp' + YN434207 + BVAL -> 'YN434207@BVAL Corp'. {isin}, {id} ile aynıdır."""
+    return tpl.replace("{id}", str(ident)).replace("{isin}", str(ident)).replace("{pcs}", pcs or "")
+
+
 @dataclass
 class Config:
     # ---------------------------------------------------------------- Bloomberg
     bbg_host: str = "localhost"
     bbg_port: int = 8194
-    # Menkul kıymet kimliği şablonu; {isin} ve {pcs} (fiyat kaynağı) doldurulur. Çalışmazsa
-    # bbg.resolve_template bilinen diğer formatları dener.
-    sec_template: str = "/isin/{isin}@{pcs}"
-    sec_template_no_pcs: str = "/isin/{isin}"
+    # Bloomberg kimlik kalıbı: {id} = BOND.xlsx'teki kimlik (ör. YN434207; BOND.xlsx yoksa ISIN),
+    # {pcs} = fiyat kaynağı. Örnek: YN434207@BVAL Corp. ({isin} de {id} ile aynı yere yazılır.)
+    # Çalışmazsa bbg.resolve_template bilinen diğer kalıpları dener.
+    sec_template: str = "{id}@{pcs} Corp"
+    sec_template_no_pcs: str = "{id} Corp"
     # Fiyat kontrol Excel'indeki BDP formüllerinin kimlik kalıbı (Excel'de B2 hücresi; oradan da değişir)
-    excel_sec_template: str = "{isin} {pcs} ISIN"
+    excel_sec_template: str = "{id}@{pcs} Corp"
+    # Çalışırken doldurulur: ISIN -> Bloomberg kimliği (BOND.xlsx). Elle doldurmayın.
+    id_map: dict = field(default_factory=dict)
     # Fiyat kaynağı sırası (şelale). Her seri için sırayla bakılır: kaynağın LAST_UPDATE_DT'si
     # BUGÜN ve PX_LAST'ı doluysa o kaynak alınır; hiçbiri bugün güncellenmemişse SONUNCU
     # kaynak (BVAL) tarihine bakılmadan alınır.
@@ -148,9 +156,13 @@ class Config:
             return [self.pricing_source]
         return list(self.price_sources) if self.price_sources else []
 
-    def sec_id(self, isin: str, pcs: str | None = None) -> str:
-        """Bloomberg kimliği. pcs verilmezse sabit bilgi kaynağı (static_source) kullanılır."""
+    def ident(self, key: str) -> str:
+        """Modelin anahtarından (ISIN) Bloomberg'e gönderilen kimlik (BOND.xlsx'teki ID)."""
+        return self.id_map.get(key, key)
+
+    def sec_id(self, key: str, pcs: str | None = None) -> str:
+        """Bloomberg kimliği, ör. 'YN434207@BGN Corp'. pcs verilmezse sabit bilgi kaynağı (static_source)."""
         pcs = pcs or self.static_source or self.pricing_source
         if pcs:
-            return self.sec_template.format(isin=isin, pcs=pcs)
-        return self.sec_template_no_pcs.format(isin=isin)
+            return fill_template(self.sec_template, self.ident(key), pcs)
+        return fill_template(self.sec_template_no_pcs, self.ident(key))

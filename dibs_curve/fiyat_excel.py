@@ -17,7 +17,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .config import Config
+from .config import Config, fill_template
+
+LAYOUT_VERSION = "dibs-fiyat-kontrol-v3"  # dosya özelliklerinde (keywords); şablon düzeni değişince artar
 
 PRICE_FMT = "0.000"
 DATE_FMT = "DD.MM.YYYY"
@@ -75,8 +77,8 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
 
     # ---- sütun düzeni
     c = 1
-    COL = {"isin": c, "ad": c + 1}
-    c += 2
+    COL = {"isin": c, "isin_kodu": c + 1, "ad": c + 2}
+    c += 3
     src_cols = {}
     for pcs in sources:
         src_cols[pcs] = (c + 1, c + 2, c + 3)  # (güncelleme, PX_LAST, PX_MID); c = kimlik sütunu
@@ -96,15 +98,16 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
     ws["A1"], ws["A1"].font = "Bugün", bold
     ws["B1"] = "=TODAY()"
     ws["B1"].number_format = DATE_FMT
-    ws["C1"] = f"Kural: {rule}. Fiyat = seçilen kaynağın PX_LAST'ı (kaynak PX_LAST vermiyorsa PX_MID)."
+    ws["C1"] = (f"Kural: {rule}. 'Bugün güncellendi' = LAST_UPDATE_DT bugün; bugünden eskiyse sonraki kaynağa "
+                f"geçilir. Fiyat = seçilen kaynağın PX_LAST'ı (kaynak PX_LAST vermiyorsa PX_MID).")
     # Bloomberg kimlik kalıbı: tek hücre; değiştirilirse bütün formüller ona göre çeker
     ws["A2"], ws["A2"].font = "Kimlik biçimi", bold
     ws["B2"] = excel_tpl
     ws["B2"].font = Font(bold=True, color="1F4E79")
     ws["B2"].fill = PatternFill("solid", fgColor="FFFF99")
-    ws["C2"] = ("<- Bloomberg kimliği bu kalıpla kurulur: {isin} = A sütunu, {pcs} = kaynak (ISL1/BGN/BVAL). "
-                "Excel'inizde başka biçim çalışıyorsa yalnızca B2'yi değiştirin (ör. /isin/{isin}@{pcs} ya da "
-                "{isin}@{pcs} Govt).")
+    ws["C2"] = ("<- Bloomberg kimliği bu kalıpla kurulur: {id} = A sütunu (BOND.xlsx'teki kimlik, ör. YN434207), "
+                "{pcs} = kaynak (ISL1/BGN/BVAL). Örnek: YN434207@BVAL Corp. Excel'inizde başka biçim çalışıyorsa "
+                "yalnızca B2'yi değiştirin.")
     ws["A3"], ws["A3"].font = "Python verisi", bold
     if with_py:
         ws["B3"] = (run_time or dt.datetime.now()).strftime("%d.%m.%Y %H:%M")
@@ -126,7 +129,8 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         ws.cell(hdr, cm, "PX_MID")
     ws.cell(grp, COL["kaynak"], "Excel'in seçimi").font = bold
     ws.merge_cells(start_row=grp, start_column=COL["kaynak"], end_row=grp, end_column=COL["tarih"])
-    ws.cell(hdr, COL["isin"], "ISIN")
+    ws.cell(hdr, COL["isin"], "Kimlik (BOND.xlsx)")
+    ws.cell(hdr, COL["isin_kodu"], "ISIN")
     ws.cell(hdr, COL["ad"], "Ad")
     ws.cell(hdr, COL["kaynak"], "kaynak")
     ws.cell(hdr, COL["fiyat"], "fiyat")
@@ -154,16 +158,18 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
     for k in range(n):
         r = hdr + 1 + k
         A = f"$A{r}"
-        ws.cell(r, COL["isin"], isins[k] if k < len(isins) else None)
+        ws.cell(r, COL["isin"], cfg.ident(isins[k]) if k < len(isins) else None)
         for pcs, (cu, cp, cm) in src_cols.items():
             # kimlik hücresi: B2'deki kalıptan, ör. "TRT061228T16 BGN ISIN"
-            ws.cell(r, kim_col[pcs], f'=IF({A}="","",SUBSTITUTE(SUBSTITUTE($B$2,"{{isin}}",{A}),"{{pcs}}","{pcs}"))')
+            ws.cell(r, kim_col[pcs], f'=IF({A}="","",SUBSTITUTE(SUBSTITUTE(SUBSTITUTE($B$2,"{{id}}",{A}),'
+                                     f'"{{isin}}",{A}),"{{pcs}}","{pcs}"))')
             sec = f"{_col(kim_col[pcs])}{r}"
             ws.cell(r, cu, f'=IF({A}="","",BDP({sec},"LAST_UPDATE_DT"))').number_format = DATE_FMT
             ws.cell(r, cp, f'=IF({A}="","",BDP({sec},"PX_LAST"))').number_format = PRICE_FMT
             ws.cell(r, cm, f'=IF({A}="","",BDP({sec},"PX_MID"))').number_format = PRICE_FMT
         st = cfg.static_source if cfg.static_source in kim_col else sources[0]
         ws.cell(r, COL["ad"], f'=IF({A}="","",BDP({_col(kim_col[st])}{r},"NAME"))')
+        ws.cell(r, COL["isin_kodu"], f'=IF({A}="","",BDP({_col(kim_col[st])}{r},"ID_ISIN"))')
 
         def has(pcs):  # kaynağın fiyatı var mı (PX_LAST ya da PX_MID)
             _, cp, cm = src_cols[pcs]
@@ -228,7 +234,7 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
     ws.conditional_formatting.add(f"{K}{hdr + 1}:{K}{last_row}",
                                   FormulaRule(formula=[f'{K}{hdr + 1}="BAYAT"'], font=Font(color="C65911", bold=True)))
 
-    widths = {COL["isin"]: 15, COL["ad"]: 24, **{kim_col[p_]: 22 for p_ in sources}}
+    widths = {COL["isin"]: 16, COL["isin_kodu"]: 15, COL["ad"]: 24, **{kim_col[p_]: 22 for p_ in sources}}
     for j in range(1, ncol + 1):
         ws.column_dimensions[_col(j)].width = widths.get(j, 13)
     ws.column_dimensions[_col(COL["durum"] if with_py else COL["tarih"])].width = 16
@@ -272,7 +278,7 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         "LikitOlmayan sayfası). Eski fiyatları ve tarihleri satırdaki kaynak sütunlarında görünür;",
         f"{sources[-1]} hücresindeki '#N/A ...' metni neden boş olduğunu söyler (ör. Field Not Applicable).",
         f"Bloomberg kimliği: B2 hücresindeki kalıp ({excel_tpl!r}; settings.py > excel_sec_template). Örnek: "
-        f"{excel_tpl.format(isin='TRB100227T13', pcs=sources[0])}",
+        f"{fill_template(excel_tpl, 'YN434207', sources[-1])}",
         "",
         "Kullanım",
         "1) Bu dosyayı Bloomberg Terminal'in açık olduğu bilgisayarda Excel ile açın.",
@@ -281,7 +287,7 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         "   Bu, bütün formülleri Excel'e yeniden yazdırır; Bloomberg eklentisi BDP'yi tanır ve veri gelir.",
         "   Kimlikler B2'deki kalıpla kurulur (her kaynak için 'kimlik' sütununda görünür). Bir kaynak hiç",
         "   gelmiyorsa o sütundaki kimliği Terminal'de deneyin; Excel'inizde çalışan biçimi B2'ye yazın.",
-        "3) Şablonda A sütununa ISIN yazın/yapıştırın; satır formülleri aşağıya kopyalanabilir.",
+        "3) Şablonda A sütununa Bloomberg kimliklerini (BOND.xlsx'teki gibi, ör. YN434207) yazın/yapıştırın.",
         "4) Python'un çıktısında son sütun 'durum': AYNI = Python ile Excel aynı kaynağı ve fiyatı seçti.",
         "   KAYNAK FARKLI / FİYAT FARKLI satırlarını kontrol edin (gün içinde fiyat değiştiyse fark normal).",
         "5) B1'e geçmiş bir tarih yazarak kuralın o tarihe göre nasıl seçeceğini de görebilirsiniz",
@@ -294,6 +300,7 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
     ws3.column_dimensions["A"].width = 110
 
     wb.calculation = CalcProperties(fullCalcOnLoad=True)
+    wb.properties.keywords = LAYOUT_VERSION
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(path)

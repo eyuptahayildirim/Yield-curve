@@ -64,7 +64,7 @@ call C:\Users\KULLANICI\Anaconda3\Library\bin\conda activate
 
 **Güncelleme:** Yeni sürümün iki dosyasını indirip aynı şekilde aynı klasöre kurun. Sizin
 değiştirdiğiniz `settings.py`, `universe.csv`, `events.csv`, `ppk_scenarios.csv` ve
-`Fiyat_Kontrol.xlsx` korunur; yeni şablonlar yanlarına `.yeni` uzantısıyla konur (hiç
+`Fiyat_Kontrol.xlsx` korunur; `BOND.xlsx`'e hiç dokunulmaz; yeni şablonlar yanlarına `.yeni` uzantısıyla konur (hiç
 değiştirmediğiniz dosyalar yeni sürümle güncellenir).
 
 **Sorun giderme**
@@ -83,19 +83,21 @@ değiştirmediğiniz dosyalar yeni sürümle güncellenir).
 
 ## 2. İlk ayarlar (bir kez)
 
-1. **`universe.csv`** — her satıra bir ISIN (Not Defteri ya da Excel). TL cinsi Hazine
-   kâğıtlarının tamamını koyabilirsiniz (Terminal'de `SRCH` ile listeleyip ISIN sütununu
-   yapıştırın). TÜFE'li, değişken faizli ve `TRD` önekli kira sertifikaları otomatik ayrılır.
+1. **`BOND.xlsx`** — kurulum klasörüne koyun. İlk sayfanın **A sütunu** Bloomberg kimlikleri
+   (ör. `YN434207`), **A1 başlık**. Diğer sütunlara dokunulmaz. Program her kâğıdı bu kimlikle
+   çeker: `YN434207@ISL1 Corp`, `YN434207@BGN Corp`, `YN434207@BVAL Corp`; ISIN'i Bloomberg'in
+   `ID_ISIN` alanından kendisi bulur (`events.csv` ISIN'le tutulmaya devam eder). TÜFE'li,
+   değişken faizli ve kira sertifikaları otomatik ayrılır. BOND.xlsx yoksa `universe.csv`'deki
+   ISIN'ler kullanılır. Program çalışırken BOND.xlsx Excel'de açık olmasın.
 2. **`settings.py`** (Not Defteri ile):
-   - `sec_template` — Bloomberg kimliği, varsayılan `"/isin/{isin}@{pcs}"` (API'nin resmi formatı,
-     ör. `/isin/TRB100227T13@BGN`). Tanınmazsa program `"{isin}@{pcs} Govt"`, `"{isin} {pcs} ISIN"`
-     gibi diğer formatları kendisi dener, çalışanı kullanır ve ekrana
-     `NOT: ... sec_template="..." yazın` diye yazar; o zaman buraya onu yazın.
+   - `sec_template` — Bloomberg kimlik kalıbı, varsayılan `"{id}@{pcs} Corp"` (`{id}` = BOND.xlsx'teki
+     kimlik, `{pcs}` = kaynak), yani `=BDP("YN434207@BVAL Corp";"LAST_UPDATE_DT")` ile aynı. Tanınmazsa
+     program diğer kalıpları kendisi dener, çalışanı kullanır ve ekrana `NOT: ... sec_template="..."`
+     yazar; o zaman buraya onu yazın.
    - `price_sources` — fiyat kaynağı sırası, varsayılan `("ISL1", "BGN", "BVAL")` (bkz. bölüm 4).
    - `anchor_ticker` — gecelik çıpa, varsayılan `"BISTTREF Index"` (BIST TLREF).
-   - `excel_sec_template` — fiyat kontrol Excel'indeki BDP kimlik kalıbı, varsayılan
-     `"{isin} {pcs} ISIN"` (`=BDP("TRB100227T13 BGN ISIN";"PX_LAST")` gibi). Excel'de B2 hücresinden
-     de değiştirilebilir. Python'un kullandığı `sec_template`'ten bağımsızdır.
+   - `excel_sec_template` — fiyat kontrol Excel'indeki BDP kimlik kalıbı, varsayılan da
+     `"{id}@{pcs} Corp"`. Excel'de B2 hücresinden de değiştirilebilir.
    - `settle_lag_days` — valör; `5_Kontrol.bat` Bloomberg'le aynı değilse doğru değeri söyler.
 3. **`5_Kontrol.bat`** çalıştırın. `HATA` satırı kalmayana kadar düzeltin (bölüm 5).
 
@@ -123,11 +125,11 @@ olabilir.
 
 ## 4. Fiyatlar nasıl seçiliyor: ISL1 → BGN → BVAL
 
-Her seri için, Excel'deki `=BDP("<ISIN> <KAYNAK> ISIN";"PX_LAST")` mantığıyla:
+Her kâğıt için, Excel'deki `=BDP("YN434207@ISL1 Corp";"LAST_UPDATE_DT")` mantığıyla:
 
 1. **ISL1**'in `LAST_UPDATE_DT`'si **bugün** ve `PX_LAST`'ı doluysa → ISL1 fiyatı.
-2. Değilse **BGN**'in `LAST_UPDATE_DT`'si bugün ve `PX_LAST`'ı doluysa → BGN fiyatı.
-3. Değilse → **BVAL** fiyatı (tarihine bakılmaz).
+2. ISL1'in tarihi bugünden eskiyse: **BGN**'in `LAST_UPDATE_DT`'si bugün ve `PX_LAST`'ı doluysa → BGN fiyatı.
+3. BGN'in tarihi de bugünden eskiyse → **BVAL** fiyatı (tarihine bakılmaz).
 4. BVAL da boşsa: ISL1/BGN'de eski fiyat varsa **`BAYAT`**, hiç fiyat yoksa **`YOK`**.
 
 **BAYAT seriler ne olur?** Bugünkü eğriye girmezler: haftalar önceki bir fiyatı bugünün fiyatı
@@ -152,8 +154,8 @@ Bloomberg açıkken Excel'de açın. Her satırda:
 
 | Sütunlar | İçerik |
 |---|---|
-| ISIN, Ad | Seri |
-| ISL1 / BGN / BVAL: kimlik, son güncelleme, PX_LAST, PX_MID | Kimlik B2'deki kalıptan (ör. `TRT061228T16 BGN ISIN`); diğerleri canlı `BDP` formülleri |
+| Kimlik, ISIN, Ad | BOND.xlsx'teki kimlik; ISIN ve ad `BDP` ile (`ID_ISIN`, `NAME`) |
+| ISL1 / BGN / BVAL: kimlik, son güncelleme, PX_LAST, PX_MID | Kimlik B2'deki kalıptan (ör. `YN434207@BVAL Corp`); diğerleri canlı `BDP` formülleri |
 | Excel'in seçimi: kaynak, fiyat, fiyat tarihi | Yukarıdaki kural, Excel formülüyle (`EĞER`/`BUGÜN`) |
 | Python'un seçimi: kaynak, fiyat, fiyat tarihi | Programın çektiği ve modelde kullandığı değerler |
 | fark, durum | `AYNI` (yeşil) / `BAYAT`, `YOK` (sarı) / `KAYNAK FARKLI`, `FİYAT FARKLI` (kırmızı) |
@@ -162,13 +164,13 @@ Python verisi çekildikten sonra ISL1'de yeni işlem olduysa küçük fiyat fark
 aynı gün açın. `Python_Detay` sayfasında Python'un her kaynaktan gördüğü değerler ve seçim nedeni
 ("ISL1 son güncelleme 08.12.2026; BGN bugün güncellenmiş") var.
 
-**`Fiyat_Kontrol.xlsx`** (kurulum klasöründe) aynı formüllerin boş şablonudur: A sütununa
-istediğiniz ISIN'leri yazıp elle kontrol edebilirsiniz. `settings.py`'de `sec_template`'i
+**`Fiyat_Kontrol.xlsx`** (kurulum klasöründe) aynı formüllerin şablonudur; BOND.xlsx'teki kimliklerle
+dolu gelir, A sütununa başka kimlik de yazabilirsiniz. `settings.py`'de `sec_template`'i
 değiştirirseniz şablonu yeniden üretin: `python fiyat_kontrol.py --sablon --uzerine-yaz`.
 
 **Kimlik biçimi (B2 hücresi):** Bütün BDP formülleri kimliği B2'deki kalıptan kurar, varsayılan
-`{isin} {pcs} ISIN`. Her kaynağın "kimlik" sütununda oluşan metin görünür. Excel'inizde başka bir
-biçim çalışıyorsa yalnızca B2'yi değiştirin (ör. `/isin/{isin}@{pcs}`); bütün sayfa ona göre çeker.
+`{id}@{pcs} Corp`. Her kaynağın "kimlik" sütununda oluşan metin görünür (ör. `YN434207@BVAL Corp`).
+Excel'inizde başka bir biçim çalışıyorsa yalnızca B2'yi değiştirin; bütün sayfa ona göre çeker.
 
 Formüller `#NAME?` gösterirse: Bloomberg sekmesi → **Refresh Workbooks**. Düzelmezse `Ctrl+H` →
 Aranan `=`, Yeni değer `=` → **Tümünü Değiştir** (formüller Excel'e yeniden yazılır, BDP tanınır).
@@ -181,7 +183,7 @@ Sonuç ekrana yazılır ve `output/kontrol_<tarih>.xlsx`'e kaydedilir; her satı
 
 1. Python, paketler, blpapi; Anaconda paketleri sonradan pip ile değiştirilmiş mi.
 2. Bloomberg bağlantısı; kimlik formatı (`sec_template`) çalışıyor mu (çalışmıyorsa diğer
-   formatları dener ve çalışanı söyler); `universe.csv`'deki her ISIN tanınıyor mu.
+   formatları dener ve çalışanı söyler); BOND.xlsx'teki her kimlik tanınıyor mu, ISIN'i bulundu mu.
 3. Bugünün fiyatları: kaç seri ISL1/BGN/BVAL'den geldi, serilerin yarısından fazlası BVAL'e
    düştüyse uyarı. Fiyatı gelmeyen kaynak için **teşhis**: birkaç seride `PX_LAST`, `PX_MID`,
    `PX_BID`, `PX_ASK` alanlarını farklı kimlik formatlarıyla ister ve Bloomberg'in mesajını

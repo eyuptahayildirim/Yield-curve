@@ -7,14 +7,12 @@ CFG = Config(
     # Bloomberg bağlantısı (Terminal'in çalıştığı makinede varsayılanlar genelde doğrudur)
     bbg_host="localhost",
     bbg_port=8194,
-    # Bloomberg kimliği. {isin} ve {pcs} (fiyat kaynağı) doldurulur; "/isin/{isin}@{pcs}" Bloomberg
-    # API'nin resmi formatıdır (ör. /isin/TRB100227T13@BGN). Bu format tanınmazsa program bilinen
-    # diğer formatları ("{isin}@{pcs} Govt", "{isin} {pcs} ISIN" ...) kendisi dener, çalışanı kullanır
-    # ve ekrana yazar; o zaman buraya onu yazın.
-    sec_template="/isin/{isin}@{pcs}",
-    # Fiyat kontrol Excel'indeki BDP formüllerinin kimlik kalıbı: =BDP("TRB100227T13 BGN ISIN";"PX_LAST")
-    # gibi. Excel'de B2 hücresinden de değiştirilebilir.
-    excel_sec_template="{isin} {pcs} ISIN",
+    # Bloomberg kimlik kalıbı. {id} = BOND.xlsx'in A sütunundaki kimlik (ör. YN434207), {pcs} = fiyat
+    # kaynağı. Excel'deki =BDP("YN434207@BVAL Corp";"LAST_UPDATE_DT") ile aynı biçim. Tanınmazsa program
+    # bilinen diğer kalıpları kendisi dener, çalışanı kullanır ve ekrana yazar.
+    sec_template="{id}@{pcs} Corp",
+    # Fiyat kontrol Excel'indeki BDP formüllerinin kalıbı (Excel'de B2 hücresinden de değişir)
+    excel_sec_template="{id}@{pcs} Corp",
     # Fiyat kaynağı sırası: her seri için ISL1'in LAST_UPDATE_DT'si bugünse ISL1, değilse BGN'nin
     # LAST_UPDATE_DT'si bugünse BGN, o da değilse BVAL. Fiyat = seçilen kaynağın PX_LAST'ı.
     price_sources=("ISL1", "BGN", "BVAL"),
@@ -34,9 +32,11 @@ CFG = Config(
     use_kalman=True,
 )
 
-# Evren: her satırda bir ISIN (ör. Bloomberg SRCH ile TL cinsi Hazine tahvillerini listeleyip
-# ISIN sütununu dışa aktarın). TÜFE/TLREF'li ve kira sertifikaları otomatik ayrılır.
+# Evren: kurulum klasöründeki BOND.xlsx — ilk sayfanın A sütunu (A1 başlık) Bloomberg kimlikleri
+# (ör. YN434207). BOND.xlsx yoksa universe.csv (her satırda bir ISIN). TÜFE/TLREF'li ve kira
+# sertifikaları otomatik ayrılır.
 UNIVERSE_FILE = Path(__file__).parent / "universe.csv"
+BOND_FILE = Path(__file__).parent / "BOND.xlsx"
 LOOKBACK_DAYS = 250  # kaç iş günü geçmiş (z-skor, spread geçmişi ve backtest için)
 
 # Olay takvimi (TCMB doğrudan alımları, Hazine geri alımları, rejim değişiklikleri) — elle tutulur.
@@ -61,7 +61,7 @@ def load_optional_inputs():
 
 
 def load_universe() -> list[str]:
-    if not UNIVERSE_FILE.exists():
-        raise FileNotFoundError(f"{UNIVERSE_FILE} yok. Her satıra bir ISIN yazın (başlık: isin).")
-    lines = [l.strip().split(",")[0] for l in UNIVERSE_FILE.read_text(encoding="utf-8").splitlines()]
-    return [l for l in lines if l and l.lower() != "isin" and not l.startswith("#")]
+    """BOND.xlsx varsa ondaki kimlikler, yoksa universe.csv'deki ISIN'ler (bkz. dibs_curve/universe.py)."""
+    from dibs_curve.universe import load_universe as _load
+
+    return _load()

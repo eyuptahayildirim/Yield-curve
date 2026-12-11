@@ -159,6 +159,10 @@ OBSOLETE = ["4_Bloomberg_Canli.bat"]  # eski sürümlerden kalan, artık kullan�
 MIGRATIONS = {
     "settings.py": [
         ("    anchor_ticker=None,", '    anchor_ticker="BISTTREF Index",  # TLREF (kurulum güncellemesiyle yazıldı)'),
+        # BOND.xlsx kimlikleriyle çekim (YN434207@BVAL Corp): eski varsayılan kalıplar güncellenir
+        ('    sec_template="/isin/{isin}@{pcs}",', '    sec_template="{id}@{pcs} Corp",  # BOND.xlsx kimlikleri'),
+        ('    sec_template="{isin} {pcs} ISIN",', '    sec_template="{id}@{pcs} Corp",  # BOND.xlsx kimlikleri'),
+        ('    excel_sec_template="{isin} {pcs} ISIN",', '    excel_sec_template="{id}@{pcs} Corp",'),
     ],
 }
 EMPTY_DIRS = ["data", "output"]
@@ -368,7 +372,7 @@ def main() -> int:
         say("  Deneme bitti: output_synthetic/ klasörüne bakın." if rc == 0 else "  Deneme hata verdi (yukarıya bakın).")
 
     say("\nSıradaki adımlar (.bat dosyalarına çift tıklayın; hepsi Anaconda'yı _ortam.bat ile açar):")
-    say("  1) universe.csv  -> her satıra bir DİBS ISIN'i (Not Defteri ya da Excel)")
+    say("  1) BOND.xlsx     -> A sütununda (A1 başlık) Bloomberg kimlikleri, ör. YN434207")
     say("  2) settings.py   -> gerekirse sec_template / excel_sec_template (kimlik biçimi), valör")
     say("  3) Kontrol       -> 5_Kontrol.bat — bağlantı ve veri doğru mu")
     say("  4) Çalıştırma    -> 3_Bloomberg_Gun_Sonu.bat")

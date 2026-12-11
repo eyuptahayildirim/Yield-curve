@@ -19,3 +19,6 @@ output_synthetic/
 # Kurulum dosyası depo içinden çalıştırılırsa açacağı klasör
 kurulum/Yield-curve/
 dist/
+
+# Kullanıcının kâğıt listesi (kurulum klasöründe tutulur)
+BOND.xlsx

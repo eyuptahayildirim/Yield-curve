@@ -22,23 +22,24 @@ TEMPLATE_FILE = ROOT / "Fiyat_Kontrol.xlsx"
 TEMPLATE_EXTRA_ROWS = 300
 
 
-LAYOUT_MARK = "Kimlik biçimi"  # yeni düzende A2; kimlik kalıbı B2'de
-
-
 def _existing_template(path: Path):
-    """Var olan şablondaki ISIN'ler ve düzeni güncel mi (B2'de kimlik kalıbı olan düzen)."""
+    """Var olan şablondaki kimlikler ve düzeni güncel mi (dosya özelliklerindeki sürüm)."""
     from openpyxl import load_workbook
 
-    ws = load_workbook(path)["Fiyat_Kontrol"]
-    current = ws["A2"].value == LAYOUT_MARK
-    start = 6 if current else 5
-    isins = [str(r[0]).strip() for r in ws.iter_rows(min_row=start, max_col=1, values_only=True) if r[0]]
-    return isins, current
+    from dibs_curve.fiyat_excel import LAYOUT_VERSION
+
+    wb = load_workbook(path)
+    ws = wb["Fiyat_Kontrol"]
+    current = (wb.properties.keywords or "") == LAYOUT_VERSION
+    start = 6 if ws["A2"].value == "Kimlik biçimi" else 5
+    ids = [str(r[0]).strip() for r in ws.iter_rows(min_row=start, max_col=1, values_only=True) if r[0]]
+    return ids, current
 
 
 def write_template(force: bool = False) -> int:
     from dibs_curve.fiyat_excel import write_price_check
-    from settings import CFG, load_universe
+    from dibs_curve.universe import load_universe
+    from settings import CFG
 
     try:
         isins = load_universe()
@@ -53,14 +54,17 @@ def write_template(force: bool = False) -> int:
         if current:
             print(f"{TEMPLATE_FILE.name} güncel; dokunulmadı (yeniden üretmek için --uzerine-yaz).")
             return 0
-        # eski düzen: sizin ISIN'leriniz korunarak yeni düzende yeniden üretilir, eskisi yedeklenir
+        # eski düzen: yeni düzende yeniden üretilir, eskisi yedeklenir. BOND.xlsx varsa kimlikler oradan,
+        # yoksa eski dosyadaki A sütunu korunur.
+        from dibs_curve.universe import BOND_FILE
+
         backup = TEMPLATE_FILE.with_name("Fiyat_Kontrol.eski.xlsx")
         TEMPLATE_FILE.replace(backup)
-        isins = old_isins
-        print(f"{TEMPLATE_FILE.name} eski düzendeydi; {len(isins)} ISIN korunarak yeniden üretildi "
-              f"(eskisi: {backup.name}).")
+        if not BOND_FILE.exists():
+            isins = old_isins
+        print(f"{TEMPLATE_FILE.name} eski düzendeydi; {len(isins)} kimlikle yeniden üretildi (eskisi: {backup.name}).")
     write_price_check(TEMPLATE_FILE, isins, CFG, detail=None, extra_rows=TEMPLATE_EXTRA_ROWS)
-    print(f"Şablon yazıldı: {TEMPLATE_FILE}  ({len(isins)} ISIN, {TEMPLATE_EXTRA_ROWS} boş satır)")
+    print(f"Şablon yazıldı: {TEMPLATE_FILE}  ({len(isins)} kimlik, {TEMPLATE_EXTRA_ROWS} boş satır)")
     return 0
 
 
@@ -81,22 +85,25 @@ def main() -> int:
     if a.sablon:
         return write_template(a.uzerine_yaz)
 
-    from dibs_curve.bbg import BloombergClient, fetch_prices_waterfall, identifier_help, resolve_template
+    from dibs_curve.bbg import (BloombergClient, fetch_prices_waterfall, identifier_help, resolve_ids,
+                                resolve_template)
     from dibs_curve.fiyat_excel import write_price_check
-    from settings import CFG, load_universe
+    from dibs_curve.universe import load_universe, universe_source
+    from settings import CFG
 
-    isins = load_universe()
-    if not isins:
-        print("universe.csv boş — her satıra bir ISIN yazın.")
+    ids = load_universe()
+    if not ids:
+        print(f"{universe_source()} boş — A sütununa (A1 başlık) Bloomberg kimliklerini yazın.")
         return 1
     now = dt.datetime.now()
-    print(f"{len(isins)} ISIN, kaynak sırası: {' -> '.join(CFG.sources())} ...")
+    print(f"{len(ids)} kâğıt ({universe_source()}), kaynak sırası: {' -> '.join(CFG.sources())} ...")
     client = BloombergClient(CFG.bbg_host, CFG.bbg_port)
     try:
-        res = resolve_template(client, isins, CFG)
+        res = resolve_template(client, ids, CFG)
         if res["template"] is None:
             print("\nHATA: " + identifier_help(res, CFG))
             return 1
+        isins = resolve_ids(client, ids, CFG)
         detail = fetch_prices_waterfall(client, isins, CFG, now.date())
     finally:
         client.close()

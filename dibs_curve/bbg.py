@@ -16,7 +16,7 @@ import datetime as dt
 import numpy as np
 import pandas as pd
 
-from .config import Config
+from .config import Config, fill_template
 
 STATIC_FIELDS = [
     "NAME", "ID_ISIN", "CPN", "CPN_FREQ", "CPN_TYP", "MATURITY", "ISSUE_DT",
@@ -210,9 +210,9 @@ def _date_col(raw: pd.DataFrame, col: str) -> pd.Series:
 
 # ====================================================================== kimlik formatı
 # Bloomberg kimliği için denenecek formatlar ({pcs} = fiyat kaynağı)
-TEMPLATE_CANDIDATES = ["/isin/{isin}@{pcs}", "{isin}@{pcs} Govt", "{isin}@{pcs} Corp", "{isin} {pcs} ISIN",
-                       "{isin} {pcs} Govt"]
-PLAIN_CANDIDATES = ["/isin/{isin}", "{isin} Govt", "{isin} Corp"]
+TEMPLATE_CANDIDATES = ["{id}@{pcs} Corp", "{id}@{pcs} Govt", "/isin/{id}@{pcs}", "{id} {pcs} ISIN", "{id} {pcs} Corp",
+                       "{id} {pcs} Govt"]
+PLAIN_CANDIDATES = ["{id} Corp", "{id} Govt", "/isin/{id}"]
 
 
 class IdentifierError(RuntimeError):
@@ -248,7 +248,7 @@ def resolve_template(client, isins: list, cfg: Config, n_probe: int = 5, verbose
         return res
 
     def n_ok(tpl):
-        return _recognized(client, [tpl.format(isin=i, pcs=p) for i in sample for p in pcs_list])
+        return _recognized(client, [fill_template(tpl, cfg.ident(i), p) for i in sample for p in pcs_list])
 
     if n_ok(configured) > 0:
         res["template"] = configured
@@ -258,25 +258,60 @@ def resolve_template(client, isins: list, cfg: Config, n_probe: int = 5, verbose
             cfg.sec_template = tpl
             res.update(template=tpl, changed=True)
             if verbose:
-                ex = tpl.format(isin=sample[0], pcs=pcs_list[0])
+                ex = fill_template(tpl, cfg.ident(sample[0]), pcs_list[0])
                 print(f"NOT: Bloomberg kimlik formatı {configured!r} tanınmadı; {tpl!r} çalışıyor (örnek: {ex}).\n"
                       f"     Bu çalışmada o kullanıldı. Kalıcı olması için settings.py'de "
                       f'sec_template="{tpl}" yazın.')
             return res
-    res["plain_ok"] = any(_recognized(client, [t.format(isin=i) for i in sample]) > 0 for t in PLAIN_CANDIDATES)
+    res["plain_ok"] = any(_recognized(client, [fill_template(t, cfg.ident(i)) for i in sample]) > 0
+                          for t in PLAIN_CANDIDATES)
     return res
+
+
+def resolve_ids(client, ids: list, cfg: Config) -> list:
+    """BOND.xlsx'teki Bloomberg kimliklerinin (ör. YN434207) ISIN'lerini ID_ISIN alanından bulur.
+    Model içeride ISIN'le çalışır (events.csv'deki TCMB alımları ISIN'le); Bloomberg'e ise her zaman
+    kimlikle gidilir (cfg.id_map = {ISIN: kimlik}). Döner: modelin anahtarları (bulunamayanlar için
+    kimliğin kendisi), BOND.xlsx'teki sırayla."""
+    cfg.id_map = {}
+    isin_of: dict = {}
+    order = [cfg.static_source] + [p for p in _sources(cfg) if p != cfg.static_source]
+    for pcs in [p for p in order if p]:
+        todo = [i for i in ids if i not in isin_of]
+        if not todo:
+            break
+        secs = {fill_template(cfg.sec_template, i, pcs): i for i in todo}
+        try:
+            raw = client.ref(list(secs), ["ID_ISIN"])
+        except Exception:
+            continue
+        for _, r in raw.iterrows():
+            i, v = secs.get(r["security"]), r.get("ID_ISIN")
+            if i is not None and isinstance(v, str) and v.strip():
+                isin_of[i] = v.strip()
+    keys, seen = [], set()
+    for i in ids:
+        k = isin_of.get(i, i)
+        if k in seen:
+            continue
+        seen.add(k)
+        keys.append(k)
+        if k != i:
+            cfg.id_map[k] = i
+    return keys
 
 
 def identifier_help(res: dict, cfg: Config) -> str:
     """resolve_template hiçbir format bulamadığında gösterilecek açıklama."""
     srcs = ", ".join(_sources(cfg))
     if res.get("plain_ok"):
-        return (f"ISIN'ler Bloomberg'de tanınıyor ama fiyat kaynaklarıyla ({srcs}) birlikte hiçbir kimlik formatı "
-                "çalışmadı. Excel'de çalışan bir BDP formülünü (ör. =BDP(\"...\";\"PX_LAST\")) açıp tırnak "
-                "içindeki metni settings.py'de sec_template olarak yazın; ISIN yerine {isin}, kaynak yerine {pcs}.")
-    return ("Hiçbir ISIN Bloomberg'de tanınmadı (denenen formatlar: "
-            + ", ".join(TEMPLATE_CANDIDATES + PLAIN_CANDIDATES) + "). universe.csv'deki ISIN'leri ve "
-            "Bloomberg bağlantısını kontrol edin (5_Kontrol.bat).")
+        return (f"Kimlikler Bloomberg'de tanınıyor ama fiyat kaynaklarıyla ({srcs}) birlikte hiçbir kimlik kalıbı "
+                "çalışmadı. Excel'de çalışan bir BDP formülünü (ör. =BDP(\"YN434207@BVAL Corp\";\"PX_LAST\")) "
+                "açıp tırnak içindeki metni settings.py'de sec_template olarak yazın; kimlik yerine {id}, kaynak "
+                "yerine {pcs}.")
+    return ("Hiçbir kimlik Bloomberg'de tanınmadı (denenen kalıplar: "
+            + ", ".join(TEMPLATE_CANDIDATES + PLAIN_CANDIDATES) + "). BOND.xlsx'in A sütunundaki kimlikleri "
+            "ve Bloomberg bağlantısını kontrol edin (5_Kontrol.bat).")
 
 
 def fetch_static(client: BloombergClient, isins: list[str], cfg: Config) -> pd.DataFrame:
@@ -297,14 +332,15 @@ def fetch_static(client: BloombergClient, isins: list[str], cfg: Config) -> pd.D
     raw = pd.concat(tried, ignore_index=True) if tried else pd.DataFrame(columns=["isin"])
     bad = [i for i in isins if i not in set(raw["isin"])]
     if bad and len(bad) < len(isins):
-        print(f"UYARI — Bloomberg'in tanımadığı {len(bad)} ISIN (kimlik şablonu: {cfg.sec_template!r}):",
-              ", ".join(bad[:10]) + (" ..." if len(bad) > 10 else ""))
+        print(f"UYARI — Bloomberg'in tanımadığı {len(bad)} kâğıt (kimlik kalıbı: {cfg.sec_template!r}):",
+              ", ".join(cfg.ident(b) for b in bad[:10]) + (" ..." if len(bad) > 10 else ""))
     if raw.empty:
-        raise IdentifierError(f"{len(isins)} ISIN'in hiçbiri Bloomberg'de tanınmadı (kimlik şablonu: "
+        raise IdentifierError(f"{len(isins)} kâğıdın hiçbiri Bloomberg'de tanınmadı (kimlik kalıbı: "
                               f"{cfg.sec_template!r}, örnek: {cfg.sec_id(isins[0]) if isins else '-'}).")
     raw = raw.reset_index(drop=True)
     out = pd.DataFrame({
         "isin": raw["isin"],
+        "kimlik": [cfg.ident(i) for i in raw["isin"]],
         "name": raw["NAME"] if "NAME" in raw.columns else None,
         "coupon": _num_col(raw, "CPN").fillna(0.0),
         "freq": _num_col(raw, "CPN_FREQ").fillna(0).astype(int),
@@ -423,7 +459,7 @@ def fetch_prices_waterfall(client: BloombergClient, isins: list[str], cfg: Confi
     for i in isins:
         ps = data[i]
         src, why = choose_source(ps, sources, today)
-        row = {"isin": i}
+        row = {"isin": i, "kimlik": cfg.ident(i)}
         for pcs in sources:
             r = ps.get(pcs) or {}
             u = r.get("upd")
@@ -455,7 +491,7 @@ def diagnose_source(client, isins: list, pcs: str, cfg: Config, n: int = 3) -> p
     tpls = [cfg.sec_template] + [t for t in TEMPLATE_CANDIDATES if t != cfg.sec_template]
     rows = []
     for tpl in tpls:
-        secs = {tpl.format(isin=i, pcs=pcs): i for i in isins[:n]}
+        secs = {fill_template(tpl, cfg.ident(i), pcs): i for i in isins[:n]}
         try:
             raw = client.ref(list(secs), DIAG_FIELDS)
         except Exception as e:
@@ -515,7 +551,11 @@ def waterfall_summary(detail: pd.DataFrame, cfg: Config) -> list:
         dates = pd.to_datetime(st["son_bilinen_tarih"], errors="coerce").dropna()
         rng = (f" Son fiyatları {dates.min().strftime('%d.%m.%Y')} - {dates.max().strftime('%d.%m.%Y')} tarihli."
                if len(dates) else "")
-        names = ", ".join(f"{r.isin} ({pd.Timestamp(r.son_bilinen_tarih).strftime('%d.%m') if r.son_bilinen_tarih else '?'})"
+        def lab(r):
+            k = getattr(r, "kimlik", r.isin)
+            return k if k == r.isin else f"{k}/{r.isin}"
+
+        names = ", ".join(f"{lab(r)} ({pd.Timestamp(r.son_bilinen_tarih).strftime('%d.%m') if r.son_bilinen_tarih else '?'})"
                           for r in st.head(12).itertuples())
         out.append(("UYARI", f"{len(st)} seride bugün güncel fiyat yok (BAYAT): {'/'.join(sources[:-1])} bugün "
                              f"güncellenmemiş, {sources[-1]} fiyatı da yok.{rng} Bu seriler bugünkü eğriye girmez; "
@@ -523,8 +563,8 @@ def waterfall_summary(detail: pd.DataFrame, cfg: Config) -> list:
                              f"LikitOlmayan sayfası). Seriler: {names}{' ...' if len(st) > 12 else ''}"))
     no = detail[detail["kaynak"] == NONE]
     if len(no):
-        out.append(("UYARI", f"{len(no)} seride hiçbir kaynakta fiyat yok: {', '.join(no['isin'][:12])}"
-                             f"{' ...' if len(no) > 12 else ''} (vadesi dolmuş ya da yanlış ISIN olabilir)"))
+        out.append(("UYARI", f"{len(no)} seride hiçbir kaynakta fiyat yok: {', '.join(no['kimlik'].astype(str)[:12])}"
+                             f"{' ...' if len(no) > 12 else ''} (vadesi dolmuş ya da yanlış kimlik olabilir)"))
     # sonuncu kaynak (BVAL) neden boş? Bloomberg'in alan hatası mesajları
     last = sources[-1]
     missing = detail[detail["kaynak"].isin([STALE, NONE])]
