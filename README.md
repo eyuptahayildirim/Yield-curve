@@ -92,7 +92,10 @@ değiştirmediğiniz dosyalar yeni sürümle güncellenir).
      gibi diğer formatları kendisi dener, çalışanı kullanır ve ekrana
      `NOT: ... sec_template="..." yazın` diye yazar; o zaman buraya onu yazın.
    - `price_sources` — fiyat kaynağı sırası, varsayılan `("ISL1", "BGN", "BVAL")` (bkz. bölüm 4).
-   - `anchor_ticker` — TLREF'in Bloomberg tickerı (Terminal'de doğrulayın).
+   - `anchor_ticker` — gecelik çıpa, varsayılan `"BISTTREF Index"` (BIST TLREF).
+   - `excel_sec_template` — fiyat kontrol Excel'indeki BDP kimlik kalıbı, varsayılan
+     `"{isin} {pcs} ISIN"` (`=BDP("TRB100227T13 BGN ISIN";"PX_LAST")` gibi). Excel'de B2 hücresinden
+     de değiştirilebilir. Python'un kullandığı `sec_template`'ten bağımsızdır.
    - `settle_lag_days` — valör; `5_Kontrol.bat` Bloomberg'le aynı değilse doğru değeri söyler.
 3. **`5_Kontrol.bat`** çalıştırın. `HATA` satırı kalmayana kadar düzeltin (bölüm 5).
 
@@ -120,7 +123,7 @@ olabilir.
 
 ## 4. Fiyatlar nasıl seçiliyor: ISL1 → BGN → BVAL
 
-Her seri için, Excel'deki `=BDP("/isin/<ISIN>@<KAYNAK>";"PX_LAST")` mantığıyla:
+Her seri için, Excel'deki `=BDP("<ISIN> <KAYNAK> ISIN";"PX_LAST")` mantığıyla:
 
 1. **ISL1**'in `LAST_UPDATE_DT`'si **bugün** ve `PX_LAST`'ı doluysa → ISL1 fiyatı.
 2. Değilse **BGN**'in `LAST_UPDATE_DT`'si bugün ve `PX_LAST`'ı doluysa → BGN fiyatı.
@@ -150,7 +153,7 @@ Bloomberg açıkken Excel'de açın. Her satırda:
 | Sütunlar | İçerik |
 |---|---|
 | ISIN, Ad | Seri |
-| ISL1 / BGN / BVAL: son güncelleme, PX_LAST, PX_MID | Canlı `BDP` formülleri |
+| ISL1 / BGN / BVAL: kimlik, son güncelleme, PX_LAST, PX_MID | Kimlik B2'deki kalıptan (ör. `TRT061228T16 BGN ISIN`); diğerleri canlı `BDP` formülleri |
 | Excel'in seçimi: kaynak, fiyat, fiyat tarihi | Yukarıdaki kural, Excel formülüyle (`EĞER`/`BUGÜN`) |
 | Python'un seçimi: kaynak, fiyat, fiyat tarihi | Programın çektiği ve modelde kullandığı değerler |
 | fark, durum | `AYNI` (yeşil) / `BAYAT`, `YOK` (sarı) / `KAYNAK FARKLI`, `FİYAT FARKLI` (kırmızı) |
@@ -163,8 +166,12 @@ aynı gün açın. `Python_Detay` sayfasında Python'un her kaynaktan gördüğ�
 istediğiniz ISIN'leri yazıp elle kontrol edebilirsiniz. `settings.py`'de `sec_template`'i
 değiştirirseniz şablonu yeniden üretin: `python fiyat_kontrol.py --sablon --uzerine-yaz`.
 
-Formüller `#NAME?` gösterirse: Bloomberg sekmesi → **Refresh Workbooks**. Düzelmezse `Ctrl+H` ile
-`=` karakterini `=` ile değiştirin (formüller yeniden girilir).
+**Kimlik biçimi (B2 hücresi):** Bütün BDP formülleri kimliği B2'deki kalıptan kurar, varsayılan
+`{isin} {pcs} ISIN`. Her kaynağın "kimlik" sütununda oluşan metin görünür. Excel'inizde başka bir
+biçim çalışıyorsa yalnızca B2'yi değiştirin (ör. `/isin/{isin}@{pcs}`); bütün sayfa ona göre çeker.
+
+Formüller `#NAME?` gösterirse: Bloomberg sekmesi → **Refresh Workbooks**. Düzelmezse `Ctrl+H` →
+Aranan `=`, Yeni değer `=` → **Tümünü Değiştir** (formüller Excel'e yeniden yazılır, BDP tanınır).
 
 ---
 

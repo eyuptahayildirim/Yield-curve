@@ -23,6 +23,8 @@ class Config:
     # bbg.resolve_template bilinen diğer formatları dener.
     sec_template: str = "/isin/{isin}@{pcs}"
     sec_template_no_pcs: str = "/isin/{isin}"
+    # Fiyat kontrol Excel'indeki BDP formüllerinin kimlik kalıbı (Excel'de B2 hücresi; oradan da değişir)
+    excel_sec_template: str = "{isin} {pcs} ISIN"
     # Fiyat kaynağı sırası (şelale). Her seri için sırayla bakılır: kaynağın LAST_UPDATE_DT'si
     # BUGÜN ve PX_LAST'ı doluysa o kaynak alınır; hiçbiri bugün güncellenmemişse SONUNCU
     # kaynak (BVAL) tarihine bakılmadan alınır.
@@ -36,7 +38,7 @@ class Config:
     price_field: str = "last"
     # Gecelik çıpa faizi (ör. TLREF) için Bloomberg tickerı — Terminal'de doğrulayın.
     # None ise eğrinin ilk segmenti de veriden tahmin edilir.
-    anchor_ticker: str | None = None
+    anchor_ticker: str | None = "BISTTREF Index"
     anchor_field: str = "PX_LAST"
 
     # ---------------------------------------------------------------- evren

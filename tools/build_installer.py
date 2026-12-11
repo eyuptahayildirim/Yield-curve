@@ -155,6 +155,12 @@ PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
 # değiştirmediyseniz) yeni sürümle güncellenir; değiştirdiyseniz korunur.
 SHIPPED_HASHES: dict = __HASHES__
 OBSOLETE = ["4_Bloomberg_Canli.bat"]  # eski sürümlerden kalan, artık kullanılmayan dosyalar
+# Korunan (sizin değiştirdiğiniz) dosyalarda yapılan dar güncellemeler: (aranan satır, yerine)
+MIGRATIONS = {
+    "settings.py": [
+        ("    anchor_ticker=None,", '    anchor_ticker="BISTTREF Index",  # TLREF (kurulum güncellemesiyle yazıldı)'),
+    ],
+}
 EMPTY_DIRS = ["data", "output"]
 BLPAPI_INDEX = "https://blpapi.bloomberg.com/repository/releases/python/simple/"
 
@@ -185,8 +191,8 @@ def ask(question: str, default: bool, auto: bool) -> bool:
     return ans[0] in ("e", "y")
 
 
-def write_files(target: Path) -> tuple[int, list[str], list[str]]:
-    written, kept, updated = 0, [], []
+def write_files(target: Path) -> tuple:
+    written, kept, updated, migrated = 0, [], [], []
     for rel, content in FILES.items():
         path = target / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -199,6 +205,14 @@ def write_files(target: Path) -> tuple[int, list[str], list[str]]:
                 with open(path.with_name(path.name + ".yeni"), "w", encoding="utf-8", newline="") as f:
                     f.write(content)
                 kept.append(rel)
+                new_old = old
+                for a, b in MIGRATIONS.get(rel, []):
+                    if a + "\n" in new_old or a + "\r\n" in new_old:
+                        new_old = new_old.replace(a, b, 1)
+                        migrated.append(f"{rel}: {b.strip().split('  #')[0]}")
+                if new_old != old:
+                    with open(path, "w", encoding="utf-8", newline="") as f:
+                        f.write(new_old)
                 continue
             updated.append(rel)  # hiç değiştirilmemiş eski sürüm: güncellenir
         with open(path, "w", encoding="utf-8", newline="") as f:
@@ -211,7 +225,7 @@ def write_files(target: Path) -> tuple[int, list[str], list[str]]:
             (target / rel).unlink()
         except OSError:
             pass
-    return written, kept, updated
+    return written, kept, updated, migrated
 
 
 def pip_install(args: list[str], cwd: Path) -> bool:
@@ -296,12 +310,14 @@ def main() -> int:
     update = target.exists() and any(target.iterdir())
     say(f"\nKlasör: {target}" + ("  (var olan kurulum güncellenecek)" if update else ""))
 
-    written, kept, updated = write_files(target)
+    written, kept, updated, migrated = write_files(target)
     say(f"  {written} dosya yazıldı; data/ ve output/ klasörleri hazır.")
     for rel in kept:
         say(f"  {rel} sizin sürümünüz korundu; yeni şablon {rel}.yeni olarak kondu.")
     for rel in updated:
         say(f"  {rel} değiştirilmemişti; yeni sürümle güncellendi.")
+    for m in migrated:
+        say(f"  {m} olarak güncellendi (dosyanızın geri kalanına dokunulmadı).")
 
     if os.name == "nt":
         py = fill_python_path(target, sys.executable)
@@ -353,7 +369,7 @@ def main() -> int:
 
     say("\nSıradaki adımlar (.bat dosyalarına çift tıklayın; hepsi Anaconda'yı _ortam.bat ile açar):")
     say("  1) universe.csv  -> her satıra bir DİBS ISIN'i (Not Defteri ya da Excel)")
-    say("  2) settings.py   -> sec_template (Excel'deki BDP formatı), anchor_ticker (TLREF), valör")
+    say("  2) settings.py   -> gerekirse sec_template / excel_sec_template (kimlik biçimi), valör")
     say("  3) Kontrol       -> 5_Kontrol.bat — bağlantı ve veri doğru mu")
     say("  4) Çalıştırma    -> 3_Bloomberg_Gun_Sonu.bat")
     say("  5) Fiyat kontrol -> 4_Fiyat_Kontrol.bat (ISL1 -> BGN -> BVAL seçimini Excel'de BDP ile karşılaştırır)")

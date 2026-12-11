@@ -12,13 +12,16 @@ CFG = Config(
     # diğer formatları ("{isin}@{pcs} Govt", "{isin} {pcs} ISIN" ...) kendisi dener, çalışanı kullanır
     # ve ekrana yazar; o zaman buraya onu yazın.
     sec_template="/isin/{isin}@{pcs}",
+    # Fiyat kontrol Excel'indeki BDP formüllerinin kimlik kalıbı: =BDP("TRB100227T13 BGN ISIN";"PX_LAST")
+    # gibi. Excel'de B2 hücresinden de değiştirilebilir.
+    excel_sec_template="{isin} {pcs} ISIN",
     # Fiyat kaynağı sırası: her seri için ISL1'in LAST_UPDATE_DT'si bugünse ISL1, değilse BGN'nin
     # LAST_UPDATE_DT'si bugünse BGN, o da değilse BVAL. Fiyat = seçilen kaynağın PX_LAST'ı.
     price_sources=("ISL1", "BGN", "BVAL"),
     static_source="BGN",  # kupon/vade gibi sabit bilgilerin çekildiği kaynak
     price_field="last",  # modelin fiyatı: seçilen kaynağın PX_LAST'ı ("mid" = alış-satış ortası)
-    # Gecelik çıpa (TLREF) tickerı — Terminal'de doğrulayıp yazın. None = ilk segment tahmin edilir.
-    anchor_ticker=None,
+    # Gecelik çıpa: TLREF (BIST TLREF endeksi), PX_LAST yüzde olarak
+    anchor_ticker="BISTTREF Index",
     settle_lag_days=0,  # T+0
     # Gösterge tahvilleri elle sabitlemek isterseniz ISIN listesi; boşsa hacme göre otomatik
     benchmark_isins=[],

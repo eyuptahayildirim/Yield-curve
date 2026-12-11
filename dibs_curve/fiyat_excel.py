@@ -79,8 +79,8 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
     c += 2
     src_cols = {}
     for pcs in sources:
-        src_cols[pcs] = (c, c + 1, c + 2)  # (güncelleme, PX_LAST, PX_MID)
-        c += 3
+        src_cols[pcs] = (c + 1, c + 2, c + 3)  # (güncelleme, PX_LAST, PX_MID); c = kimlik sütunu
+        c += 4
     COL["kaynak"], COL["fiyat"], COL["tarih"] = c, c + 1, c + 2
     c += 3
     if with_py:
@@ -88,42 +88,54 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         c += 5
     ncol = c - 1
 
+    kim_col = {pcs: src_cols[pcs][0] - 1 for pcs in sources}  # kaynak başına Bloomberg kimliği sütunu
+    excel_tpl = getattr(cfg, "excel_sec_template", None) or cfg.sec_template
+
     # ---- üst bilgi
     rule = " -> ".join(f"{p} (bugün güncellendiyse)" for p in sources[:-1]) + f" -> {sources[-1]}"
     ws["A1"], ws["A1"].font = "Bugün", bold
     ws["B1"] = "=TODAY()"
     ws["B1"].number_format = DATE_FMT
     ws["C1"] = f"Kural: {rule}. Fiyat = seçilen kaynağın PX_LAST'ı (kaynak PX_LAST vermiyorsa PX_MID)."
-    ws["A2"], ws["A2"].font = "Python verisi", bold
+    # Bloomberg kimlik kalıbı: tek hücre; değiştirilirse bütün formüller ona göre çeker
+    ws["A2"], ws["A2"].font = "Kimlik biçimi", bold
+    ws["B2"] = excel_tpl
+    ws["B2"].font = Font(bold=True, color="1F4E79")
+    ws["B2"].fill = PatternFill("solid", fgColor="FFFF99")
+    ws["C2"] = ("<- Bloomberg kimliği bu kalıpla kurulur: {isin} = A sütunu, {pcs} = kaynak (ISL1/BGN/BVAL). "
+                "Excel'inizde başka biçim çalışıyorsa yalnızca B2'yi değiştirin (ör. /isin/{isin}@{pcs} ya da "
+                "{isin}@{pcs} Govt).")
+    ws["A3"], ws["A3"].font = "Python verisi", bold
     if with_py:
-        ws["B2"] = (run_time or dt.datetime.now()).strftime("%d.%m.%Y %H:%M")
-        ws["C2"] = ("Python sütunları bu saatte çekildi. Excel'i aynı gün açın; arada ISL1'de işlem olduysa "
-                    "küçük fiyat farkı normaldir. #NAME? görürseniz Bloomberg sekmesi > Refresh Workbooks.")
+        ws["B3"] = (run_time or dt.datetime.now()).strftime("%d.%m.%Y %H:%M")
+        ws["C3"] = ("Python sütunları bu saatte çekildi. Excel'i aynı gün açın; arada ISL1'de işlem olduysa "
+                    "küçük fiyat farkı normaldir. #NAME? görürseniz Açıklama sayfasına bakın.")
     else:
-        ws["B2"] = "yok (şablon)"
-        ws["C2"] = ("A sütununa ISIN yazın/yapıştırın; diğer sütunlar Bloomberg'den dolar. #NAME? görürseniz "
-                    "Bloomberg sekmesi > Refresh Workbooks.")
+        ws["B3"] = "yok (şablon)"
+        ws["C3"] = ("A sütununa ISIN yazın/yapıştırın; diğer sütunlar Bloomberg'den dolar. #NAME? görürseniz "
+                    "Açıklama sayfasına bakın.")
 
-    # ---- başlıklar (3: grup, 4: alan)
-    hdr = 4
+    # ---- başlıklar (4: grup, 5: alan)
+    grp, hdr = 4, 5
     for pcs, (cu, cp, cm) in src_cols.items():
-        ws.cell(3, cu, pcs).font = bold
-        ws.merge_cells(start_row=3, start_column=cu, end_row=3, end_column=cm)
+        ws.cell(grp, kim_col[pcs], pcs).font = bold
+        ws.merge_cells(start_row=grp, start_column=kim_col[pcs], end_row=grp, end_column=cm)
+        ws.cell(hdr, kim_col[pcs], "kimlik")
         ws.cell(hdr, cu, "son güncelleme")
         ws.cell(hdr, cp, "PX_LAST")
         ws.cell(hdr, cm, "PX_MID")
-    ws.cell(3, COL["kaynak"], "Excel'in seçimi").font = bold
-    ws.merge_cells(start_row=3, start_column=COL["kaynak"], end_row=3, end_column=COL["tarih"])
+    ws.cell(grp, COL["kaynak"], "Excel'in seçimi").font = bold
+    ws.merge_cells(start_row=grp, start_column=COL["kaynak"], end_row=grp, end_column=COL["tarih"])
     ws.cell(hdr, COL["isin"], "ISIN")
     ws.cell(hdr, COL["ad"], "Ad")
     ws.cell(hdr, COL["kaynak"], "kaynak")
     ws.cell(hdr, COL["fiyat"], "fiyat")
     ws.cell(hdr, COL["tarih"], "fiyat tarihi")
     if with_py:
-        ws.cell(3, COL["py_kaynak"], "Python'un seçimi").font = bold
-        ws.merge_cells(start_row=3, start_column=COL["py_kaynak"], end_row=3, end_column=COL["py_tarih"])
-        ws.cell(3, COL["fark"], "Karşılaştırma").font = bold
-        ws.merge_cells(start_row=3, start_column=COL["fark"], end_row=3, end_column=COL["durum"])
+        ws.cell(grp, COL["py_kaynak"], "Python'un seçimi").font = bold
+        ws.merge_cells(start_row=grp, start_column=COL["py_kaynak"], end_row=grp, end_column=COL["py_tarih"])
+        ws.cell(grp, COL["fark"], "Karşılaştırma").font = bold
+        ws.merge_cells(start_row=grp, start_column=COL["fark"], end_row=grp, end_column=COL["durum"])
         ws.cell(hdr, COL["py_kaynak"], "kaynak")
         ws.cell(hdr, COL["py_fiyat"], "fiyat")
         ws.cell(hdr, COL["py_tarih"], "fiyat tarihi")
@@ -133,7 +145,7 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         cell = ws.cell(hdr, j)
         cell.font, cell.fill = bold, head_fill
         cell.alignment = Alignment(horizontal="center", wrap_text=True)
-        ws.cell(3, j).alignment = Alignment(horizontal="center")
+        ws.cell(grp, j).alignment = Alignment(horizontal="center")
 
     # ---- satırlar
     py = detail.set_index("isin") if with_py else None
@@ -143,13 +155,15 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         r = hdr + 1 + k
         A = f"$A{r}"
         ws.cell(r, COL["isin"], isins[k] if k < len(isins) else None)
-        sec_static = excel_sec_expr(cfg.sec_template, A, cfg.static_source or sources[0])
-        ws.cell(r, COL["ad"], f'=IF({A}="","",BDP({sec_static},"NAME"))')
         for pcs, (cu, cp, cm) in src_cols.items():
-            sec = excel_sec_expr(cfg.sec_template, A, pcs)
+            # kimlik hücresi: B2'deki kalıptan, ör. "TRT061228T16 BGN ISIN"
+            ws.cell(r, kim_col[pcs], f'=IF({A}="","",SUBSTITUTE(SUBSTITUTE($B$2,"{{isin}}",{A}),"{{pcs}}","{pcs}"))')
+            sec = f"{_col(kim_col[pcs])}{r}"
             ws.cell(r, cu, f'=IF({A}="","",BDP({sec},"LAST_UPDATE_DT"))').number_format = DATE_FMT
             ws.cell(r, cp, f'=IF({A}="","",BDP({sec},"PX_LAST"))').number_format = PRICE_FMT
             ws.cell(r, cm, f'=IF({A}="","",BDP({sec},"PX_MID"))').number_format = PRICE_FMT
+        st = cfg.static_source if cfg.static_source in kim_col else sources[0]
+        ws.cell(r, COL["ad"], f'=IF({A}="","",BDP({_col(kim_col[st])}{r},"NAME"))')
 
         def has(pcs):  # kaynağın fiyatı var mı (PX_LAST ya da PX_MID)
             _, cp, cm = src_cols[pcs]
@@ -214,12 +228,13 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
     ws.conditional_formatting.add(f"{K}{hdr + 1}:{K}{last_row}",
                                   FormulaRule(formula=[f'{K}{hdr + 1}="BAYAT"'], font=Font(color="C65911", bold=True)))
 
-    widths = {COL["isin"]: 15, COL["ad"]: 24}
+    widths = {COL["isin"]: 15, COL["ad"]: 24, **{kim_col[p_]: 22 for p_ in sources}}
     for j in range(1, ncol + 1):
         ws.column_dimensions[_col(j)].width = widths.get(j, 13)
     ws.column_dimensions[_col(COL["durum"] if with_py else COL["tarih"])].width = 16
     ws.freeze_panes = ws.cell(hdr + 1, 3)
     ws.row_dimensions[hdr].height = 30
+    ws.column_dimensions["B"].width = max(ws.column_dimensions["B"].width or 0, 24)
 
     # ---- Python'un kaynak bazında gördükleri
     if with_py:
@@ -256,13 +271,16 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         "bugünkü eğriye girmez; model adil fiyatlarını eğri + spread geçmişinden hesaplar (dibs_egri raporu,",
         "LikitOlmayan sayfası). Eski fiyatları ve tarihleri satırdaki kaynak sütunlarında görünür;",
         f"{sources[-1]} hücresindeki '#N/A ...' metni neden boş olduğunu söyler (ör. Field Not Applicable).",
-        f"Bloomberg kimliği: {cfg.sec_template!r} (settings.py > sec_template). Örnek: "
-        f"{cfg.sec_template.format(isin='TRB100227T13', pcs=sources[0])}",
+        f"Bloomberg kimliği: B2 hücresindeki kalıp ({excel_tpl!r}; settings.py > excel_sec_template). Örnek: "
+        f"{excel_tpl.format(isin='TRB100227T13', pcs=sources[0])}",
         "",
         "Kullanım",
         "1) Bu dosyayı Bloomberg Terminal'in açık olduğu bilgisayarda Excel ile açın.",
         "2) Formüller kendiliğinden dolmazsa: Bloomberg sekmesi > Refresh Workbooks (ya da Ctrl+Alt+F9).",
-        "   Hâlâ #NAME? görüyorsanız Ctrl+H ile '=' karakterini '=' ile değiştirin (formüller yeniden girilir).",
+        "   Hâlâ #NAME? görüyorsanız: Ctrl+H (Bul ve Değiştir) > Aranan: =  Yeni değer: =  > Tümünü Değiştir.",
+        "   Bu, bütün formülleri Excel'e yeniden yazdırır; Bloomberg eklentisi BDP'yi tanır ve veri gelir.",
+        "   Kimlikler B2'deki kalıpla kurulur (her kaynak için 'kimlik' sütununda görünür). Bir kaynak hiç",
+        "   gelmiyorsa o sütundaki kimliği Terminal'de deneyin; Excel'inizde çalışan biçimi B2'ye yazın.",
         "3) Şablonda A sütununa ISIN yazın/yapıştırın; satır formülleri aşağıya kopyalanabilir.",
         "4) Python'un çıktısında son sütun 'durum': AYNI = Python ile Excel aynı kaynağı ve fiyatı seçti.",
         "   KAYNAK FARKLI / FİYAT FARKLI satırlarını kontrol edin (gün içinde fiyat değiştiyse fark normal).",
