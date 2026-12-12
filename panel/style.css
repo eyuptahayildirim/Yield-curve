@@ -166,3 +166,23 @@ td.del { width: 34px; }
 #toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 50; }
 .toast { background: var(--navy); color: #fff; padding: 11px 16px; border-radius: 10px; box-shadow: var(--shadow); max-width: 420px; font-size: 13px; }
 .toast.err { background: #7f1d1d; }
+
+/* ---------------------------------------------------------------- tarih süreci şeridi */
+.flowcard { padding: 12px 16px; }
+.flow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ftitle { font-weight: 650; color: var(--navy); margin-right: 6px; min-width: 150px; }
+.fstep { background: #f6f8fc; border: 1px solid var(--line); border-radius: 10px; padding: 7px 12px; min-width: 150px; }
+.fstep .k { color: var(--muted); font-size: 11.5px; }
+.fstep .v { font-weight: 650; font-size: 15px; margin-top: 1px; }
+.fstep .s { color: var(--muted); font-size: 11.5px; }
+.farrow { color: #94a3b8; font-size: 20px; }
+.fsep { flex: 1; }
+.fnotes { margin-top: 8px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.fnotes.warnc { color: var(--amber); }
+
+/* ---------------------------------------------------------------- fonlama formu */
+.fon-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.fon-form label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); }
+.fon-form input, .fon-form select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.fsep2 { width: 1px; height: 26px; background: var(--line); }

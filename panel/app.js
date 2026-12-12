@@ -2,7 +2,7 @@
 "use strict";
 
 const S = { durum: null, ozet: null, kag: null, olay: null, scn: null, view: "genel", logFrom: 0, log: [],
-            charts: [], polling: false, lastRun: null };
+            charts: [], polling: false, lastRun: null, fon: null, fonSonuc: null };
 
 // ====================================================================== yardımcılar
 const $ = (s, r = document) => r.querySelector(s);
@@ -42,7 +42,8 @@ const NF = [0, 1, 2, 3, 4].map(nf);
 function digits(col) {
   const c = col.toLowerCase();
   if (/(^|_)z($|_)|_z$|z_bulutlu/.test(c)) return 2;
-  if (c.includes("bp")) return 0;
+  if (c.includes("bp") || c.includes("tl_1mn")) return 0;
+  if (/kullanılan|_seri$|seri_sayısı/.test(c)) return 0;
   if (c.includes("%")) return 2;
   if (/fiyat|alış|satış|px_/.test(c)) return 3;
   if (/yil|yıl/.test(c)) return 2;
@@ -164,6 +165,11 @@ function curveChart(canvas, oz, opts = {}) {
             pointRadius: 0, order: 3 });
   ds.push({ label: "Adil değer eğrisi", data: line(e.T, e.adil_sifir), borderColor: COL.orange, borderDash: [6, 4],
             borderWidth: 1.6, pointRadius: 0, order: 4 });
+  if (e.fiyatlama_par) ds.push({ label: "Par getiri (kuponlu, 182 gün)", data: line(e.T, e.fiyatlama_par), borderColor: COL.teal,
+            borderDash: [2, 3], borderWidth: 1.8, pointRadius: 0, order: 4 });
+  const fon = opts.fonlama ? fonLevels() : null;  // getiri grafiğinde varsayılan kapalı (ölçeği sıkıştırır)
+  if (fon) ds.push({ label: `Fonlama (${fon.etiket}, bileşik eşd.)`, data: [{ x: 0, y: fon.bilesik }, { x: e.T[e.T.length - 1], y: fon.bilesik }],
+            borderColor: COL.red, borderDash: [8, 4], borderWidth: 1.2, pointRadius: 0, order: 5 });
   ds.push({ type: "scatter", label: "Model getirisi (seri)", data: ser.map((r) => ({ x: r.vadeye_yil, y: r["fiyatlama_eğrisi_getiri_%"], r })),
             pointStyle: "line", pointRadius: 8, borderColor: COL.navy, borderWidth: 2, order: 2 });
   ds.push({ type: "scatter", label: "Piyasa (iyi kotasyon)", data: pts((r) => r.iyi_kotasyon && !r.gösterge),
@@ -196,8 +202,14 @@ function fwdChart(canvas, oz) {
                 borderWidth: 2.2, pointRadius: 0 }];
   if (e.kf_fwd) ds.push({ label: "Gecelik forward (Kalman)", data: line(e.fwd_T, e.kf_fwd), borderColor: COL.blue,
                           borderDash: [5, 4], borderWidth: 1.6, pointRadius: 0 });
-  if (e.tlref != null) ds.push({ label: "TLREF", data: [{ x: 0, y: e.tlref }, { x: e.fwd_T[e.fwd_T.length - 1], y: e.tlref }],
+  const xe = e.fwd_T[e.fwd_T.length - 1];
+  if (e.tlref != null) ds.push({ label: "TLREF", data: [{ x: 0, y: e.tlref }, { x: xe, y: e.tlref }],
                                   borderColor: COL.grey, borderDash: [2, 3], borderWidth: 1.4, pointRadius: 0 });
+  if (e.politika != null) ds.push({ label: "Politika faizi", data: [{ x: 0, y: e.politika }, { x: xe, y: e.politika }],
+                                  borderColor: COL.purple, borderDash: [6, 3], borderWidth: 1.4, pointRadius: 0 });
+  const fon = fonLevels();
+  if (fon) ds.push({ label: `Fonlama (${fon.etiket})`, data: [{ x: 0, y: fon.basit }, { x: xe, y: fon.basit }],
+                     borderColor: COL.red, borderDash: [8, 4], borderWidth: 1.2, pointRadius: 0 });
   return chart(canvas, { type: "line", data: { datasets: ds }, options: { maintainAspectRatio: false, parsing: false,
     scales: { x: { type: "linear", title: { display: true, text: "Vade (yıl)" } }, y: { title: { display: true, text: "% (basit)" } } },
     plugins: { legend: { position: "bottom" } } } });
@@ -251,10 +263,46 @@ function srcChart(canvas, counts) {
 }
 const canvasBox = (cls = "") => { const c = h("canvas"); return [h("div", { class: "chart " + cls }, c), c]; };
 
+// fonlama: panelde seçilen taban ± bp (Fonlama sayfası); yoksa ayarlardaki varsayılan
+function fonState() {
+  if (S.fon) return S.fon;
+  const d = S.ozet?.tasima_girdi?.varsayılan || {};
+  S.fon = { taban: d.taban || "tlref", spread: d.spread_bp ?? 0, ufuk: d.ufuk_gun ?? 30, oran: "" };
+  return S.fon;
+}
+function fonLevels() {
+  const e = S.ozet?.egri;
+  if (!e) return null;
+  const f = fonState();
+  const base = f.taban === "politika" ? e.politika : f.taban === "sabit" ? parseFloat(String(f.oran).replace(",", ".")) : e.tlref;
+  if (base == null || !isFinite(base)) return null;
+  const sp = parseFloat(String(f.spread).replace(",", ".")) || 0;
+  const basit = base + sp / 100;
+  const bilesik = (Math.pow(1 + basit / 100 / 365, 365) - 1) * 100;
+  const ad = f.taban === "politika" ? "Politika" : f.taban === "sabit" ? "Sabit" : "TLREF";
+  return { basit, bilesik, etiket: f.taban === "sabit" ? `%${NF[2].format(basit)}` : `${ad} ${sp >= 0 ? "+" : "−"}${NF[0].format(Math.abs(sp))} bp` };
+}
+function dateFlow(t, title) {
+  if (!t) return null;
+  const step = (k, v, s) => h("div", { class: "fstep" }, h("div", { class: "k" }, k), h("div", { class: "v" }, v), s ? h("div", { class: "s" }, s) : null);
+  const arrow = () => h("div", { class: "farrow" }, "→");
+  const notes = [...(t.notlar || []), ...(t.valör_bloomberg ? [`Bloomberg SETTLE_DT: ${t.valör_bloomberg}`] : [])];
+  return h("div", { class: "card flowcard" },
+    h("div", { class: "flow" },
+      title ? h("div", { class: "ftitle" }, title) : null,
+      step("Çalıştırma", t.çalıştırma_metin, t.çalıştırma_günü), arrow(),
+      step("Fiyat günü", t.fiyat_günü_metin, "kaynak 'güncel' sayılır"), arrow(),
+      step("Valör", t.valör_metin, t.valör_gecikmesi ? `T+${t.valör_gecikmesi}` : "T+0"),
+      h("div", { class: "fsep" }),
+      step("Sonraki PPK", t.sonraki_ppk_metin || "-", null)),
+    notes.length ? h("div", { class: "fnotes" }, notes.map((n) => h("div", {}, n))) : null,
+    (t.uyarılar || []).length ? h("div", { class: "fnotes warnc" }, t.uyarılar.map((n) => h("div", {}, "⚠ " + n))) : null);
+}
+
 // ====================================================================== görünümler
 const VIEWS = {};
 const TITLES = { genel: "Genel bakış", egri: "Eğri ve bulut", rc: "Rich / cheap", likit: "Likit olmayan seriler",
-  ppk: "PPK: ima edilen yol ve senaryolar", fiyat: "Fiyat kaynakları (ISL1 → BGN → BVAL)", kalite: "Veri ve uyum kalitesi",
+  ppk: "PPK: ima edilen yol ve senaryolar", fonlama: "Fonlama maliyetine göre taşıma", takvim: "Takvim, fiyat günü ve valör", fiyat: "Fiyat kaynakları (ISL1 → BGN → BVAL)", kalite: "Veri ve uyum kalitesi",
   kagitlar: "Kâğıt listesi (BOND.xlsx)", olaylar: "Olay takvimi (events.csv)", ayarlar: "Ayarlar", calistir: "Çalıştır ve log",
   ciktilar: "Çıktılar" };
 
@@ -273,21 +321,24 @@ VIEWS.genel = (v) => {
   const baz = oz.baz_bp?.kalman ?? oz.baz_bp?.fiyatlama;
   const k = (key, val, sub, cls) => h("div", { class: "kpi " + (cls || "") }, h("div", { class: "k" }, key), h("div", { class: "v" }, val), sub ? h("div", { class: "s" }, sub) : null);
   const rmse = kpiVal("Fiyatlama eğrisi RMSE");
+  const bazPol = oz.baz_bp?.politika;
   v.append(h("div", { class: "kpis" },
-    k("Tarih", oz.meta.tarih, `valör ${oz.meta.valor}`),
+    k("Fiyat günü", oz.meta.tarih_metin || oz.meta.tarih, `valör ${oz.meta.valor_metin || oz.meta.valor}`),
     k("Fiyatlama RMSE", rmse != null ? `${NF[1].format(rmse)} bp` : "-", "ağırlıklı", rmse > 30 ? "warn" : "good"),
     k("Kotasyonlu seri", kpiVal("Eğrideki tahvil") ?? "-", `iyi kotasyonlu: ${kpiVal("İyi kotasyonlu") ?? "-"}`),
     k("TLREF", oz.egri.tlref != null ? `%${NF[2].format(oz.egri.tlref)}` : "-", "gecelik, basit"),
-    k("Kısa uç bazı", baz != null ? `${NF[0].format(baz)} bp` : "-", "ilk segment − TLREF", baz != null && Math.abs(baz) > 300 ? "warn" : ""),
+    k("Kısa uç bazı", baz != null ? `${NF[0].format(baz)} bp` : "-", bazPol != null ? `TLREF'e göre · politika faizine göre ${NF[0].format(bazPol)} bp` : "ilk segment − TLREF", baz != null && Math.abs(baz) > 300 ? "warn" : ""),
     k("Sinyal", sigs.length, `${sigs.filter((r) => String(r.sinyal).startsWith("AL")).length} AL · ${sigs.filter((r) => String(r.sinyal).startsWith("SAT")).length} SAT`),
     k("Bugünkü uyum", uyum.startsWith("İYİ") ? "İYİ" : "KÖTÜ", uyum.startsWith("İYİ") ? `kötü gün: ${kpiVal("Geçmişte kötü") ?? "-"}` : uyum, uyum.startsWith("İYİ") ? "good" : "bad"),
   ));
+  const fl = dateFlow(oz.tarih);
+  if (fl) v.append(fl);
   const [cb, cc] = canvasBox("tall");
   const [sb, sc] = canvasBox("short");
   v.append(h("div", { class: "grid g21" },
-    card("Nominal DİBS eğrisi", "Yeşil: iyi kotasyon · içi boş: geniş makas/son fiyat · kırmızı yıldız: gösterge · lacivert tire: modelin seri getirisi (kupon etkisi dahil; nokta ile tire arası = seriye özgü spread) · mavi alan: Kalman %90 bandı.", cb),
+    card("Nominal DİBS eğrisi", "Yeşil: iyi kotasyon · içi boş: geniş makas/son fiyat · kırmızı yıldız: gösterge · lacivert tire: modelin seri getirisi (kupon etkisi dahil) · koyu çizgi: sıfır faiz · yeşil-mavi noktalı: par getiri (kuponlu seriler bununla kıyaslanır) · mavi alan: Kalman %90 bandı.", cb),
     h("div", { class: "grid" },
-      card("Fiyat kaynakları (bugün)", "ISL1 bugün güncellendiyse ISL1, değilse BGN, o da değilse BVAL.", oz.fiyat_sayilari ? sb : h("div", { class: "muted" }, "Bu çalıştırmada fiyat çekimi yok (sentetik/CSV).")),
+      card("Fiyat kaynakları", "ISL1 fiyat gününde güncellendiyse ISL1, değilse BGN, o da değilse BVAL.", oz.fiyat_sayilari ? sb : h("div", { class: "muted" }, "Bu çalıştırmada fiyat çekimi yok (sentetik/CSV).")),
       card("Sinyaller", "z-skor ve maliyet filtresinden geçen seriler.", sigs.length ? dataTable({ columns: oz.seriler.columns, rows: oz.seriler.rows.filter((r) => r[oz.seriler.columns.indexOf("sinyal")]) },
         { cols: ["kimlik", "vadeye_yil", "gösterge_spread_avantaj_bp", "gösterge_spread_z", "sinyal"], filter: false, maxH: 260,
           labels: { vadeye_yil: "vade (y)", gösterge_spread_avantaj_bp: "avantaj bp", gösterge_spread_z: "z" }, render: { sinyal: sigTag },
@@ -298,7 +349,7 @@ VIEWS.genel = (v) => {
   const ppk = oz.ppk && (oz.ppk.PPK_ima || Object.values(oz.ppk)[0]);
   const [fb, fc] = canvasBox();
   v.append(h("div", { class: "grid g2" },
-    card("Piyasanın ima ettiği politika faizi yolu", "Gecelik forward: PPK tarihlerinde basamak yapar. Gri kesik çizgi TLREF.", fb),
+    card("Piyasanın ima ettiği gecelik faiz yolu", "Gecelik forward: PPK tarihlerinde basamak yapar. Gri: TLREF · mor: politika faizi · kırmızı: fonlama. Kısa uçtaki fark bonoların pahalılığı/vade primini de içerir, yalnız politika beklentisi değildir.", fb),
     card("PPK başına ima edilen değişim", "Kalman varsa belirsizliğiyle (sd).", ppk ? dataTable(ppk, { filter: false, maxH: 300, signColor: ["ima_değişim_bp"] }) : h("div", { class: "muted" }, "Veri yok"))));
   fwdChart(fc, oz);
 };
@@ -312,7 +363,7 @@ VIEWS.egri = (v) => {
   const [fb, fc] = canvasBox();
   const [ub, uc] = canvasBox();
   v.append(h("div", { class: "grid g2" },
-    card("Gecelik forward ve PPK basamakları", "İlk segment TLREF'e yumuşak bağlıdır; kısa bonolar TLREF'ten farklıysa fark 'kısa uç bazı' olarak görünür.", fb),
+    card("Gecelik forward ve PPK basamakları", "İlk segment TLREF'e çok zayıf bağlıdır: bono varsa veriden, yoksa 'sonraki PPK'da değişim yok' önselinden gelir. TLREF ile fark 'kısa uç bazı'.", fb),
     card("Belirsizlik (Kalman bulutu)", "Vadeye göre sıfır faiz belirsizliği (1σ). Göstergelerde dar, veri boşluklarında geniş.", oz.egri.bant ? ub : h("div", { class: "muted" }, "Kalman kapalı"))));
   fwdChart(fc, oz);
   if (oz.egri.bant) uncChart(uc, oz);
@@ -424,14 +475,16 @@ VIEWS.fiyat = (v) => {
   const [sb, sc] = canvasBox("short");
   v.append(h("div", { class: "grid g21" },
     card("Kural", null, h("div", { class: "hint", style: "font-size:13.5px" },
-      "Her kâğıt için: ISL1'in LAST_UPDATE_DT'si bugünse ISL1; bugünden eskiyse BGN'in LAST_UPDATE_DT'si bugünse BGN; o da eskiyse BVAL (tarihine bakılmaz). ",
+      "Her kâğıt için: ISL1'in LAST_UPDATE_DT'si fiyat günüyse ISL1; eskiyse BGN'in LAST_UPDATE_DT'si fiyat günüyse BGN; o da eskiyse BVAL (tarihine bakılmaz). ",
+      "Fiyat günü: bugün iş günüyse bugün, hafta sonu/tatilde son iş günü (Takvim sayfası). ",
       "BVAL da boşsa: eski fiyat varsa BAYAT (bugünkü eğriye girmez, adil fiyatı Likit olmayan sayfasında), hiç fiyat yoksa YOK. ",
+      "Bonolarda kaynak fiyat yerine basit faiz verirse (ör. 34,00) model fiyata çevirir: 'kotasyon' ve 'modelin_fiyatı' sütunları. ",
       "Aynı kural, output klasöründeki fiyat_kontrol Excel'inde Bloomberg BDP formülleriyle de uygulanır.")),
     card("Dağılım", null, sb)));
   srcChart(sc, oz.fiyat_sayilari || {});
   const c = oz.fiyat.columns;
   const pcs = [...new Set(c.filter((x) => x.endsWith("_güncelleme")).map((x) => x.replace("_güncelleme", "")))];
-  const cols = ["kimlik", "isin", "kaynak", "fiyat", "fiyat_tarihi", ...pcs.flatMap((p) => [`${p}_güncelleme`, `${p}_fiyat`]), "son_bilinen_tarih", "neden"];
+  const cols = ["kimlik", "isin", "kaynak", "fiyat", "kotasyon", "modelin_fiyatı", "fiyat_tarihi", ...pcs.flatMap((p) => [`${p}_güncelleme`, `${p}_fiyat`]), "son_bilinen_tarih", "neden"];
   v.append(card("Kâğıt bazında", "Python'un her kaynaktan gördüğü son güncelleme tarihi ve fiyat; seçim nedeni.",
     dataTable(oz.fiyat, { cols, maxH: 640, render: { kaynak: srcTag } })));
 };
@@ -442,17 +495,156 @@ VIEWS.kalite = (v) => {
   const t = oz.kalite;
   const bad = t ? t.rows.filter((r) => r[t.columns.indexOf("durum")] === "KÖTÜ").length : 0;
   const scr = t ? t.rows.filter((r) => r[t.columns.indexOf("ayıklanan_veri_hatası")]).length : 0;
+  const jf = t ? t.columns.indexOf("faizden_fiyata_çevrilen") : -1;
+  const conv = jf >= 0 ? t.rows.filter((r) => r[jf]).length : 0;
   v.append(h("div", { class: "kpis" },
     h("div", { class: "kpi " + (bad ? "warn" : "good") }, h("div", { class: "k" }, "Kötü uyumlu gün"), h("div", { class: "v" }, `${bad} / ${t ? t.rows.length : 0}`), h("div", { class: "s" }, "spread istatistiğine, z-skora, backtest'e ve Kalman'a girmedi")),
     h("div", { class: "kpi " + (scr ? "warn" : "good") }, h("div", { class: "k" }, "Veri hatası ayıklanan gün"), h("div", { class: "v" }, scr), h("div", { class: "s" }, "vadeye yakın bayat bono, aralık dışı getiri…")),
+    h("div", { class: "kpi" }, h("div", { class: "k" }, "Faizden fiyata çevrilen gün"), h("div", { class: "v" }, conv), h("div", { class: "s" }, "kaynak bonoda fiyat yerine basit faiz vermiş")),
     h("div", { class: "kpi" }, h("div", { class: "k" }, "Kısa uç bazı (bugün)"), h("div", { class: "v" }, oz.baz_bp?.kalman != null ? `${NF[0].format(oz.baz_bp.kalman)} bp` : "-"), h("div", { class: "s" }, "ilk segment − TLREF (Kalman)"))));
   if (oz.gecmis) {
     const [bb, bc] = canvasBox();
-    v.append(card("Kısa uç bazı ve uyum hatası (geçmiş)", "Baz: eğrinin bugün→ilk PPK segmenti ile TLREF farkı. Kalıcı ise kısa bonolar TLREF'ten farklı fiyatlanıyor demektir.", bb));
+    v.append(card("Kısa uç bazı ve uyum hatası (geçmiş)", "Baz: eğrinin bugün→ilk PPK segmenti ile TLREF farkı. TLREF haftalık repo kapalıyken koridorun üstünü (gecelik borç verme) izler; o dönemlerde baz büyür.", bb));
     basisChart(bc, oz);
   }
   v.append(card("Günlük uyum kalitesi", "Önce kötü günler ve veri hatası olan günler. “En çok sapan 3 seri” kötü günün nedenini gösterir.",
     dataTable(t, { maxH: 600, render: { durum: (x) => h("span", { class: "tag " + (x === "KÖTÜ" ? "kotu" : "iyi") }, x) } })));
+};
+
+// ---------------------------------------------------------------------- fonlama / taşıma
+function fonChart(canvas, rows) {
+  const ser = rows.filter((r) => r["başabaş_kayma_dahil_bp"] != null || r["taşıma_TL_1mn"] != null).sort((a, b) => a.vadeye_yıl - b.vadeye_yıl);
+  const val = (r) => (r["başabaş_kayma_dahil_bp"] != null ? r["başabaş_kayma_dahil_bp"] : null);
+  return chart(canvas, { type: "bar", data: { labels: ser.map((r) => `${NF[1].format(r.vadeye_yıl)}y`), datasets: [
+    { label: "Başabaş (kayma dahil, bp)", data: ser.map(val),
+      backgroundColor: ser.map((r) => r.fonlamaya_göre === "UCUZ" ? COL.green : r.fonlamaya_göre === "PAHALI" ? COL.red : "#94a3b8") },
+    { label: "Toplam avantaj (başabaş + model, bp)", data: ser.map((r) => r.toplam_avantaj_bp), type: "line", showLine: false,
+      pointStyle: "rectRot", pointRadius: 5, borderColor: COL.navy, backgroundColor: COL.navy },
+  ] }, options: { maintainAspectRatio: false, plugins: { legend: { position: "bottom" }, tooltip: { callbacks: {
+    title: (c) => { const r = ser[c[0].dataIndex]; return `${r.kimlik || r.isin} (${NF[2].format(r.vadeye_yıl)} y)`; },
+    label: (c) => { const r = ser[c.dataIndex];
+      return c.datasetIndex === 0 ? [`başabaş ${r["başabaş_kayma_dahil_bp"] != null ? NF[0].format(r["başabaş_kayma_dahil_bp"]) : "-"} bp (kaymasız ${r["başabaş_bp"] != null ? NF[0].format(r["başabaş_bp"]) : "-"})`,
+        `taşıma+kayma ${NF[0].format(r["toplam_TL_1mn"] ?? 0)} TL / 1 mn`, `getiri − fonlama ${r.getiri_eksi_fonlama_bp != null ? NF[0].format(r.getiri_eksi_fonlama_bp) : "-"} bp`]
+        : `toplam avantaj ${r.toplam_avantaj_bp != null ? NF[0].format(r.toplam_avantaj_bp) : "-"} bp`; } } } },
+    scales: { y: { title: { display: true, text: "bp (+ fonlamaya göre ucuz)" } } } } });
+}
+
+VIEWS.fonlama = (v) => {
+  const n = needOzet(); if (n) return v.append(n);
+  const oz = S.ozet;
+  if (!oz.tasima_girdi) return v.append(empty("Fonlama girdisi yok", "Bu sonuç eski sürümle üretilmiş. Modeli bir kez çalıştırın (sağ üst: Bloomberg: eğri)."));
+  const f = fonState();
+  const inp = oz.tasima_girdi;
+  const valor = inp.valör;
+  const ppkNext = (oz.tarih?.sonraki_ppk) || (inp.ppk || []).find((d) => d >= valor);
+  const daysTo = (d) => Math.max(1, Math.round((new Date(d) - new Date(valor)) / 864e5) + 1);
+  const res = h("div");
+  const kp = h("div", { class: "kpis" });
+  const [cbx, cc] = canvasBox();
+  let timer = null;
+  const spreadIn = h("input", { type: "number", step: "25", value: f.spread, style: "width:110px", oninput: (e) => { f.spread = e.target.value; later(); } });
+  const ufukIn = h("input", { type: "number", step: "1", min: "1", value: f.ufuk, style: "width:90px", oninput: (e) => { f.ufuk = e.target.value; later(); } });
+  const oranIn = h("input", { type: "number", step: "0.25", value: f.oran, placeholder: "% basit", style: "width:110px", oninput: (e) => { f.oran = e.target.value; later(); } });
+  const oranBox = h("label", { style: f.taban === "sabit" ? "" : "display:none" }, "oran ", oranIn);
+  const tabanSel = h("select", { onchange: (e) => { f.taban = e.target.value; oranBox.style.display = f.taban === "sabit" ? "" : "none"; later(); } },
+    [["tlref", `TLREF (%${inp.tlref_pct != null ? NF[2].format(inp.tlref_pct) : "-"})`], ["politika", `Politika faizi (%${inp.politika_pct != null ? NF[2].format(inp.politika_pct) : "-"})`], ["sabit", "Sabit oran"]]
+      .map(([k, l]) => h("option", { value: k, selected: f.taban === k }, l)));
+  const quick = (lab, d) => h("button", { class: "btn small", onclick: () => { f.ufuk = d; ufukIn.value = d; later(0); } }, lab);
+  const spQuick = (x) => h("button", { class: "btn small", onclick: () => { f.spread = x; spreadIn.value = x; later(0); } }, `${x > 0 ? "+" : ""}${x}`);
+  v.append(card("Fonlama", "Pozisyon gecelik repo ile fonlanır: fonlama = taban ± spread (basit, her gün yenilenir). Ufuk içindeki kupon/itfa fonlamayı azaltır.",
+    h("div", { class: "fon-form" },
+      h("label", {}, "Taban ", tabanSel), h("label", {}, "± bp ", spreadIn), h("span", { class: "chips" }, [-100, -50, 0, 50, 100].map(spQuick)), oranBox,
+      h("span", { class: "fsep2" }),
+      h("label", {}, "Ufuk (gün) ", ufukIn),
+      h("span", { class: "chips" }, quick("1 gün", 1), quick("1 hafta", 7), quick("1 ay", 30), quick("3 ay", 91),
+        ppkNext ? quick(`İlk PPK (${daysTo(ppkNext)} g)`, daysTo(ppkNext)) : null),
+      h("span", { class: "spacer" }),
+      h("button", { class: "btn", title: "Excel raporundaki Fonlama_Taşıma sayfası ve rich/cheap carry sütunları bu değerlerle hesaplanır",
+        onclick: async () => {
+          if (f.taban !== "tlref") return toast("Rapor varsayılanı TLREF tabanlıdır; tabanı TLREF seçip kaydedin.", true);
+          try { toast((await api("/api/ayarlar", { degerler: { funding_spread_bp: f.spread, carry_horizon_days: f.ufuk } })).mesaj + " — bir sonraki çalıştırmada rapora girer"); } catch (e) { toast(e.message, true); }
+        } }, "Rapor varsayılanı yap"))));
+  v.append(kp);
+  v.append(card("Seriler: fonlamaya göre ucuz / pahalı", "Çubuk: kayma dahil başabaş — ufuk sonunda getiri bu kadar yükselirse kâr/zarar sıfır. Yeşil = pozitif taşıma (ucuz), kırmızı = negatif (pahalı). Lacivert: başabaş + modelin rich/cheap avantajı.", cbx));
+  v.append(res);
+  v.append(card("Nasıl okunur", null, h("div", { class: "hint", style: "font-size:13px;line-height:1.55" },
+    h("div", {}, h("b", {}, "taşıma: "), "getiri değişmezse ufuk sonundaki kâr/zarar (1 mn TL nominal). Fonlama kirli fiyat üzerinden işler."),
+    h("div", {}, h("b", {}, "kayma: "), "eğri bugünkü şekliyle kalırsa vade kısaldıkça getirinin değişmesinden gelen kâr/zarar (serinin eğriye spread'i sabit)."),
+    h("div", {}, h("b", {}, "başabaş: "), "ufuk sonunda getiri bugünkünden bu kadar bp yükselirse kâr/zarar sıfır. + = fonlamaya göre ucuz; − = pahalı (getiri en az o kadar düşmeli)."),
+    h("div", {}, h("b", {}, "getiri − fonlama: "), "serinin bileşik getirisi ile fonlamanın bileşik eşdeğeri arasındaki fark (kaba gösterge)."),
+    h("div", {}, h("b", {}, "toplam avantaj: "), "kayma dahil başabaş + modelin rich/cheap avantajı (eğriye göre ucuzluk, Rich/cheap sayfası)."),
+    h("div", {}, h("b", {}, "NÖTR: "), "başabaş makasın yarısından (en az 2 bp) küçük."))));
+
+  async function calc() {
+    const q = new URLSearchParams({ spread: f.spread, ufuk: f.ufuk, taban: f.taban, oran: f.oran || "" });
+    try {
+      const r = await api(`/api/fonlama?${q}`);
+      S.fonSonuc = r;
+      const o = r.ozet;
+      const kk = (key, val, sub, cls) => h("div", { class: "kpi " + (cls || "") }, h("div", { class: "k" }, key), h("div", { class: "v" }, val), sub ? h("div", { class: "s" }, sub) : null);
+      kp.replaceChildren(
+        kk("Fonlama", `%${NF[2].format(o.fonlama_basit_pct)}`, `${o.taban} ${o.spread_bp >= 0 ? "+" : "−"}${NF[0].format(Math.abs(o.spread_bp))} bp · basit gecelik`),
+        kk("Bileşik eşdeğer", `%${NF[2].format(o.fonlama_bileşik_pct)}`, "seri getirileriyle kıyas için"),
+        kk("Ufuk", `${o.ufuk_gun} gün`, `valör ${o.valör} → ${o.ufuk_sonu}`),
+        kk("Ucuz (pozitif taşıma)", o.ucuz, `${o.seri} serinin`, o.ucuz ? "good" : ""),
+        kk("Pahalı (negatif taşıma)", o.pahalı, `nötr: ${o.nötr}`, o.pahalı ? "warn" : ""));
+      destroyCharts();
+      fonChart(cc, rowsAsObjects(r.tablo));
+      res.replaceChildren(card("Tablo", "Sütun başlığına tıklayarak sıralayın.", dataTable(r.tablo, {
+        cols: ["kimlik", "vadeye_yıl", "getiri_%", "getiri_eksi_fonlama_bp", "taşıma_TL_1mn", "kayma_TL_1mn", "toplam_TL_1mn",
+               "başabaş_bp", "başabaş_kayma_dahil_bp", "model_avantaj_bp", "toplam_avantaj_bp", "fonlamaya_göre", "sinyal", "fiyat", "not"],
+        maxH: 640, labels: { vadeye_yıl: "vade (y)", "getiri_%": "getiri %", getiri_eksi_fonlama_bp: "getiri − fonlama bp",
+          "taşıma_TL_1mn": "taşıma TL/1mn", "kayma_TL_1mn": "kayma TL/1mn", "toplam_TL_1mn": "toplam TL/1mn", "başabaş_bp": "başabaş bp",
+          "başabaş_kayma_dahil_bp": "başabaş (kayma dahil) bp", model_avantaj_bp: "model avantajı bp", toplam_avantaj_bp: "toplam avantaj bp",
+          fonlamaya_göre: "fonlamaya göre", fiyat: "fiyat kaynağı" },
+        render: { fonlamaya_göre: (x) => x ? h("span", { class: "tag " + (x === "UCUZ" ? "al" : x === "PAHALI" ? "sat" : "src") }, x) : "", sinyal: sigTag },
+        signColor: ["getiri_eksi_fonlama_bp", "taşıma_TL_1mn", "kayma_TL_1mn", "toplam_TL_1mn", "başabaş_bp", "başabaş_kayma_dahil_bp", "model_avantaj_bp", "toplam_avantaj_bp"] })));
+    } catch (e) { res.replaceChildren(empty("Hesaplanamadı", e.message)); }
+  }
+  function later(ms = 350) { clearTimeout(timer); timer = setTimeout(calc, ms); }
+  calc();
+};
+
+// ---------------------------------------------------------------------- takvim
+VIEWS.takvim = async (v) => {
+  let T;
+  try { T = await api("/api/takvim"); } catch (e) { return v.append(empty("Okunamadı", e.message)); }
+  const fl = dateFlow(T.simdi, "Şimdi çalıştırırsanız");
+  if (fl) v.append(fl);
+  if (T.son_calisma) v.append(dateFlow(T.son_calisma, "Son çalıştırma"));
+  v.append(card("Kural", null, h("div", { class: "hint", style: "font-size:13.5px;line-height:1.55" },
+    h("div", {}, h("b", {}, "Fiyat günü: "), "çalıştırma günü iş günüyse o gün; cumartesi, pazar ya da tam gün tatilde son iş günü. Kaynak şelalesi (ISL1 → BGN → BVAL) LAST_UPDATE_DT'yi bu güne göre değerlendirir; hafta sonu çalışırken fiyatlar cumadan kalır."),
+    h("div", {}, h("b", {}, "Valör: "), "çalıştırma günü ya da sonraki ilk iş günü (+ Ayarlar'daki valör gecikmesi). Cumartesi/pazar → pazartesi; pazartesi tatilse salı. Kısa vadeli bonoların getirisi valöre çok duyarlıdır."),
+    h("div", {}, h("b", {}, "Geçmiş: "), "her fiyat günü için valör o gün (T+0). Tatil günlerine düşen Bloomberg satırları geçmişten çıkarılır."),
+    h("div", {}, h("b", {}, "Yarım gün "), "(arife, 28 Ekim) iş günü sayılır; piyasa kapalıysa türünü 'tam' yapın. Dini bayramları Diyanet takvimi yayımlandıkça ekleyin."))));
+  const rows = T.satirlar.map((r) => ({ ...r }));
+  const DAYS = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
+  const wd = (d) => { const x = new Date(d + "T12:00:00"); return isNaN(x) ? "" : DAYS[x.getDay()]; };
+  const thisYear = String(new Date().getFullYear());
+  let year = "güncel";
+  const years = [...new Set(rows.map((r) => r.tarih.slice(0, 4)))].sort();
+  const inYear = (r) => !year || (year === "güncel" ? r.tarih.slice(0, 4) >= thisYear : r.tarih.startsWith(year));
+  const body = h("tbody");
+  const draw = () => body.replaceChildren(...rows.map((r, i) => [r, i]).filter(([r]) => inYear(r)).map(([r, i]) => h("tr", {},
+    h("td", {}, h("input", { type: "date", value: r.tarih, onchange: (e) => { r.tarih = e.target.value; draw(); } })),
+    h("td", { class: "muted" }, wd(r.tarih)),
+    h("td", {}, h("input", { type: "text", value: r.açıklama, style: "width:100%", onchange: (e) => (r.açıklama = e.target.value) })),
+    h("td", {}, h("select", { onchange: (e) => (r.tür = e.target.value) }, ["tam", "yarım"].map((t) => h("option", { value: t, selected: r.tür === t }, t)))),
+    h("td", { class: "del" }, h("button", { class: "btn small danger", onclick: () => { rows.splice(i, 1); draw(); } }, "×")))));
+  draw();
+  v.append(card(`Tatil günleri (tatiller.csv${T.dosya ? "" : " — henüz yok, yerleşik liste gösteriliyor"})`,
+    "Hafta sonlarını yazmaya gerek yok. Kaydedince bir sonraki çalıştırmada ve fiyat kontrol Excel'inde (Tatiller sayfası) geçerli olur.",
+    h("div", { class: "tbl-tools" }, h("select", { onchange: (e) => { year = e.target.value; draw(); } },
+      h("option", { value: "güncel", selected: true }, `${thisYear} ve sonrası`), h("option", { value: "" }, "tüm yıllar"),
+      years.map((y) => h("option", { value: y }, y)))),
+    h("div", { class: "tbl-wrap", style: "max-height:560px" }, h("table", {}, h("thead", {}, h("tr", {},
+      ["tarih", "gün", "açıklama", "tür", ""].map((x) => h("th", {}, x)))), body)),
+    h("div", { class: "row-actions", style: "margin-top:12px" },
+      h("button", { class: "btn", onclick: () => { rows.unshift({ tarih: new Date().toISOString().slice(0, 10), açıklama: "", tür: "tam" }); draw(); } }, "+ Tatil"),
+      h("span", { class: "spacer" }),
+      h("button", { class: "btn primary", onclick: async () => {
+        try { toast((await api("/api/takvim", { satirlar: rows })).mesaj); render(); } catch (e) { toast(e.message, true); }
+      } }, "Kaydet"))));
 };
 
 VIEWS.kagitlar = async (v) => {

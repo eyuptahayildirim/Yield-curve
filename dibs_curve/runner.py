@@ -73,13 +73,16 @@ def scenario_sheets(hist: History, scenarios: pd.DataFrame | None) -> dict:
 def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | None, cfg: Config,
             out_dir, lookback_days: int = 250, do_backtest: bool = True, tag: str = "",
             extra_notes: list[str] | None = None, events: pd.DataFrame | None = None,
-            scenarios: pd.DataFrame | None = None, panel_extra: dict | None = None) -> tuple[History, dict]:
+            scenarios: pd.DataFrame | None = None, panel_extra: dict | None = None,
+            asof_settle=None, tarih: dict | None = None) -> tuple[History, dict]:
+    """asof_settle: bugünkü fotoğrafın valörü (hafta sonu: son iş günü fiyatı + pazartesi valörü).
+    tarih: takvim.date_process çıktısı (panelde 'tarih süreci')."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     dates = [pd.Timestamp(d) for d in np.sort(quotes["date"].unique())]
     start = dates[max(0, len(dates) - lookback_days)]
     print(f"Eğriler tahmin ediliyor ({pd.Timestamp(start).date()} → {pd.Timestamp(dates[-1]).date()}) ...")
-    hist = run_history(static, quotes, anchor, cfg, start=start, events=events)
+    hist = run_history(static, quotes, anchor, cfg, start=start, events=events, asof_settle=asof_settle)
     asof = hist.asof
 
     rc = A.rich_cheap(hist)
@@ -92,6 +95,9 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
     ct = A.curve_table(hist)
     ch = A.curve_history(hist)
     unc = A.uncertainty_curve_table(hist)
+    _snap0 = hist.snaps[asof]
+    _tmax = max((b.maturity - _snap0.settle).days / 365.0 for b in _snap0.bonds) + 0.25
+    unc_fine = A.uncertainty_curve_table(hist, n=300, tenors=[round(float(x), 4) for x in np.linspace(0.05, _tmax, 90)])
     calib = A.kf_calibration(hist)
     scn = scenario_sheets(hist, scenarios)
     ev_sum = hist.events.summary(asof, hist.amt_out_mn) if hist.events is not None else pd.DataFrame()
@@ -105,9 +111,26 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
     kd_today = hist.kf.get(asof)
     basis_pc = A.short_basis_bp(pc.curve, snap.anchor_cont)
     basis_kf = A.short_basis_bp(kd_today.state.curve, snap.anchor_cont) if kd_today is not None else np.nan
+    pol = getattr(cfg, "policy_rate_pct", None)
+    pol_cont = 365.0 * np.log1p(pol / 100.0 / 365.0) if pol is not None else None
+    basis_pol = A.short_basis_bp(kd_today.state.curve if kd_today is not None else pc.curve, pol_cont)
+    from . import tasima as TS
+    from .takvim import fmt as tfmt
+
+    try:
+        tas_in = TS.build_inputs(hist, rc, cfg)
+        tas_sum, tas_df = TS.analyze(tas_in)
+    except Exception as e:  # taşıma hesabı raporu engellemesin
+        print(f"(Fonlama/taşıma hesabı yapılamadı: {e})")
+        tas_in, tas_sum, tas_df = None, None, None
+    yq = [f"{snap.bonds[i].isin} ({snap.raw_last[i]:.2f} → {snap.clean_mid[i]:.2f})"
+          for i in np.where(snap.yield_quoted)[0]] if snap.yield_quoted is not None else []
     ozet = pd.DataFrame({"değer": {
         "Tarih": str(pd.Timestamp(asof).date()),
+        "Fiyat günü": tfmt(asof),
         "Valör": str(snap.settle.date()),
+        "Valör (gün)": tfmt(snap.settle),
+        "Çalıştırma": (tarih or {}).get("çalıştırma_metin", "-"),
         "Eğrideki tahvil (kotasyonlu)": int(snap.has_quote.sum()),
         "İyi kotasyonlu": int(snap.good.sum()),
         "Fiyatlama eğrisi RMSE (bp, ağırlıklı)": round(pc.rmse_bp, 2),
@@ -118,6 +141,9 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
         "Kısa uç bazı: ilk segment − TLREF (bp, fiyatlama eğrisi)": (round(basis_pc, 0) if np.isfinite(basis_pc)
                                                                       else "-"),
         "Kısa uç bazı (bp, Kalman)": round(basis_kf, 0) if np.isfinite(basis_kf) else "-",
+        "Politika faizi (%)": pol if pol is not None else "-",
+        "Kısa uç: ilk segment − politika faizi (bp)": round(basis_pol, 0) if np.isfinite(basis_pol) else "-",
+        "Faiz olarak gelip fiyata çevrilen bono": "; ".join(yq) or "yok",
         "Bugünkü uyum": "İYİ" if q_today["ok"] else f"KÖTÜ — {q_today['neden']}",
         "Bugün ayıklanan veri hatası": q_today.get("ayıklanan", "") or "yok",
         "Geçmişte kötü uyumlu gün (istatistiğe girmedi)": f"{n_bad} / {len(qual)}",
@@ -127,6 +153,10 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
         "Olay filtresi nedeniyle engellenen sinyal": int(rc["olay"].str.contains("engellendi").sum()),
         "Kalman bulutu": "açık" if hist.kf else "kapalı",
         "Kalman varyans ölçeği (≈1 ise kalibre)": round(A.kf_scale(hist), 2) if hist.kf else "-",
+        "Fonlama (rapordaki taşıma hesabı)": (f"{tas_sum['taban']} {tas_sum['spread_bp']:+.0f} bp = %"
+                                               f"{tas_sum['fonlama_basit_pct']:.2f} basit, {tas_sum['ufuk_gun']} gün ufuk"
+                                               if tas_sum else "-"),
+        "Fonlamaya göre ucuz / pahalı seri": (f"{tas_sum['ucuz']} / {tas_sum['pahalı']}" if tas_sum else "-"),
         "Bireysel stopaj varsayımı (%)": cfg.retail_withholding_pct,
     }})
     ozet.index.name = "kalem"
@@ -134,12 +164,15 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
     sheets = {"Özet": ozet, "RichCheap": rc, "LikitOlmayan": ill, "KRD_DV01": krd,
               "Eğri": ct.set_index("vade_yıl"), "Belirsizlik_Eğri": unc, **scn,
               "Geçmiş_Eğri": ch.set_index("tarih"), "Geçmiş_Kalite": qual}
+    if tas_df is not None:
+        sheets["Fonlama_Taşıma"] = tas_df.set_index("kimlik")
     if ev_list is not None:
         sheets["Olaylar"] = ev_list
         sheets["Olay_Birikim"] = ev_sum
     out = {"rich_cheap": rc, "illiquid": ill, "krd": krd, "curve": ct, "curve_hist": ch, "uncertainty": unc,
            "calibration": calib, "scenarios": scn, "quality": qual, "basis_pc": basis_pc, "basis_kf": basis_kf,
-           "ozet": ozet}
+           "basis_pol": basis_pol, "ozet": ozet, "tasima_girdi": tas_in, "tasima": tas_df, "tarih": tarih,
+           "uncertainty_fine": unc_fine}
 
     if do_backtest:
         print("Backtest: bir-dışarıda fiyatlama ...")
@@ -161,7 +194,11 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
         "Getiriler yıllık bileşik, ACT/365 (kendi içinde tutarlı; Bloomberg YLD_YTM ile birebir aynı olmayabilir).",
         "gösterge_spread: piyasa getirisi − fiyatlama eğrisi getirisi (bp). + = ucuz, − = pahalı.",
         "avantaj_bp: bugünkü sapma − son z_window günlük ortalaması. Sinyal için |z| ≥ z_giriş ve avantaj ≥ maliyet_katı × makas.",
-        "carry/roll: carry_horizon_days ufkunda, çıpa (TLREF) ile fonlama; bp = kırılma noktası getiri değişimi.",
+        "carry/roll ve Fonlama_Taşıma: TLREF + funding_spread_bp ile gecelik fonlama, carry_horizon_days ufku; "
+        "başabaş bp = ufuk sonunda getiri bu kadar yükselirse K/Z sıfır (+ = fonlamaya göre ucuz).",
+        "Valör: fiyat günü + valör gecikmesi (Türkiye iş günü takvimi, tatiller.csv); hafta sonu çalıştırmada son iş "
+        "günü fiyatları, valör sonraki ilk iş günü.",
+        "Kupon takvimi: Hazine 6 ayda bir = 182 gün (364 günlük kupon yılı); işlemiş faiz dönem kuponu × gün / 182.",
         "KRD_DV01: 1 milyon TL nominal başına, sıfır faizde +1bp üçgen şok için TL kayıp.",
         "BT_Fiyatlama: seri eğriden çıkarılıp 'kotasyonu yokmuş gibi' fiyatlanır; model vs bayat fiyat kıyası.",
         "BT_Sinyal: getiri, fiyatlama (gösterge) eğrisine spread değişimiyle ölçülür — eğri hedge'li pozisyon varsayımı.",

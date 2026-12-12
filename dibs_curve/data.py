@@ -56,10 +56,38 @@ def make_bonds(static: pd.DataFrame, cfg: Config) -> list[Bond]:
 
 
 def settle_date(date, lag_days: int) -> pd.Timestamp:
-    d = pd.Timestamp(date).normalize()
-    if lag_days <= 0:
-        return d
-    return pd.Timestamp(np.busday_offset(d.date(), lag_days, roll="forward"))
+    """Fiyat günü d için valör: d (iş günü değilse sonraki iş günü) + lag iş günü — Türkiye takvimiyle
+    (hafta sonu ve tatiller.csv'deki tam gün tatiller atlanır)."""
+    from .takvim import get_calendar
+
+    return get_calendar().settle(pd.Timestamp(date).normalize(), lag_days)
+
+
+# ====================================================================== faiz olarak kote edilen bono
+def simple_yield_to_price(q, days):
+    """Basit faizle (piyasa usulü, %) kote edilmiş kuponsuz senedin fiyatı (100 nominal)."""
+    q = np.asarray(q, dtype=float)
+    return 100.0 / (1.0 + q / 100.0 * np.asarray(days, dtype=float) / 365.0)
+
+
+def _compound_from_price(p, days):
+    p = np.asarray(p, dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return (100.0 / p) ** (365.0 / np.asarray(days, dtype=float)) - 1.0
+
+
+def looks_like_yield(v, days, cfg: Config) -> np.ndarray:
+    """Kuponsuz senet için gelen 'fiyat' aslında basit faiz mi? Fiyat olarak okununca getiri makul aralık
+    dışında kalıyor, basit faiz olarak okununca aralık içinde kalıyorsa evet. (ISL1 gibi katkı sayfaları
+    bonoları piyasa usulü basit faizle kotlar: 34,00 = %34 basit, fiyat 94,6 değil.)"""
+    v = np.asarray(v, dtype=float)
+    days = np.asarray(days, dtype=float)
+    ok = np.isfinite(v) & (v > 0) & (days > 0)
+    y_px = _compound_from_price(np.where(ok, v, np.nan), days)
+    bad_as_price = ok & ~((y_px >= cfg.yield_floor) & (y_px <= cfg.yield_cap))
+    y_alt = _compound_from_price(simple_yield_to_price(np.where(ok, v, np.nan), days), days)
+    fine_as_yield = ok & (v < 100 * cfg.yield_cap) & (y_alt >= cfg.yield_floor) & (y_alt <= cfg.yield_cap)
+    return bad_as_price & fine_as_yield
 
 
 # ====================================================================== gösterge seçimi
@@ -108,6 +136,8 @@ class Snapshot:
     free_float: np.ndarray | None = None  # serbest dolaşım oranı (0-1)
     auction_obs: np.ndarray | None = None  # fiyatı ihale sonucundan gelen seriler
     screened: np.ndarray | None = None  # kaba veri hatası diye ayıklanan baskılar
+    yield_quoted: np.ndarray | None = None  # faiz olarak kote edilip fiyata çevrilen kuponsuzlar
+    raw_last: np.ndarray | None = None  # kaynaktan gelen ham PX_LAST (çevrilmeden önce)
     screened_y: np.ndarray | None = None  # ayıklananların ham getirisi (rapor için)
 
     @property
@@ -121,9 +151,10 @@ class Snapshot:
 def build_snapshot(bonds_all: list[Bond], quotes_day: pd.DataFrame, date, cfg: Config,
                    benchmarks: set[str] | None = None, anchor_pct: float | None = None,
                    exclude: set | None = None, free_float: dict | None = None,
-                   auction_yields: dict | None = None) -> Snapshot:
+                   auction_yields: dict | None = None, settle=None) -> Snapshot:
+    """settle verilirse valör odur (hafta sonu çalıştırmada son iş günü fiyatları + pazartesi valörü)."""
     date = pd.Timestamp(date).normalize()
-    settle = settle_date(date, cfg.settle_lag_days)
+    settle = pd.Timestamp(settle).normalize() if settle is not None else settle_date(date, cfg.settle_lag_days)
     q = quotes_day.set_index("isin") if len(quotes_day) else pd.DataFrame(columns=["bid", "ask", "last", "volume"])
     benchmarks = benchmarks or set()
 
@@ -155,6 +186,20 @@ def build_snapshot(bonds_all: list[Bond], quotes_day: pd.DataFrame, date, cfg: C
         return out
 
     bid, ask, last, vol = col("bid"), col("ask"), col("last"), col("volume")
+    # kuponsuz senetlerde faiz olarak gelen kotasyonları fiyata çevir (alış faizi > satış faizi -> fiyatta tersi)
+    zero = np.array([b.is_zero for b in bonds], dtype=bool)
+    days = np.array([(b.maturity - settle).days for b in bonds], dtype=float)
+    raw_last = last.copy()
+    yq = np.zeros(n, dtype=bool)
+    if zero.any():
+        conv = {}
+        for nm, arr in (("last", last), ("bid", bid), ("ask", ask)):
+            m = zero & looks_like_yield(arr, days, cfg)
+            conv[nm] = m
+            arr[m] = simple_yield_to_price(arr[m], days[m])
+        swap = conv["bid"] & conv["ask"]
+        bid[swap], ask[swap] = np.minimum(bid[swap], ask[swap]), np.maximum(bid[swap], ask[swap])
+        yq = conv["last"] | conv["bid"] | conv["ask"]
     two_sided = np.isfinite(bid) & np.isfinite(ask) & (ask >= bid)
     clean_mid = np.where(two_sided, (bid + ask) / 2, np.nan)
     if getattr(cfg, "price_field", "mid") == "last":  # seçilen kaynağın PX_LAST'ı (Excel kontrolüyle aynı fiyat)
@@ -192,6 +237,33 @@ def build_snapshot(bonds_all: list[Bond], quotes_day: pd.DataFrame, date, cfg: C
             nb = others[np.argsort(np.abs(ttm[others] - ttm[i]))[:k_nb]]
             ref = np.median(y_mid[nb])
             if abs(y_mid[i] - ref) * 1e4 > cfg.gross_screen_bp:
+                if zero[i] and not yq[i] and np.isfinite(clean_mid[i]) and 0 < clean_mid[i] < 100 * cfg.yield_cap:
+                    # vadesi uzun kuponsuzda (ör. 2 yıllık) faiz kotasyonu fiyat olarak da "makul" görünebilir.
+                    # Yorumlar: basit faiz (1 yıla kadar, bono usulü) ya da yıllık bileşik faiz; komşulara en yakını.
+                    v = float(clean_mid[i])
+                    cands = [100.0 / (1.0 + v / 100.0) ** (days[i] / 365.0)]
+                    if days[i] <= 366:
+                        cands.append(float(simple_yield_to_price(v, days[i])))
+                    ys = [float(_compound_from_price(c, days[i])) for c in cands]
+                    k_best = int(np.argmin([abs(y - ref) for y in ys]))
+                    p_alt, y_alt = cands[k_best], ys[k_best]
+                    simple_q = days[i] <= 366 and k_best == 1
+                    if abs(y_alt - ref) * 1e4 <= cfg.gross_screen_bp:
+                        clean_mid[i] = dirty_mid[i] = p_alt
+                        y_mid[i] = y_alt
+                        t, a = cfs[i]
+                        dmod[i] = mod_duration(t, a, y_alt)
+                        yq[i] = True
+                        if np.isfinite(bid[i]) and np.isfinite(ask[i]):  # faiz kotasyonunda alış > satış
+                            qq = np.array([bid[i], ask[i]])
+                            pb, pa = (simple_yield_to_price(qq, days[i]) if simple_q
+                                      else 100.0 / (1.0 + qq / 100.0) ** (days[i] / 365.0))
+                            bid[i], ask[i] = min(pb, pa), max(pb, pa)
+                            two_sided[i] = True
+                            y_bid[i] = yield_from_price(t, a, bid[i], y_alt)
+                            y_ask[i] = yield_from_price(t, a, ask[i], y_alt)
+                            ba_bp[i] = (y_bid[i] - y_ask[i]) * 1e4
+                        continue
                 screened[i] = True
     if screened.any():
         screened_y[screened] = y_mid[screened]
@@ -239,4 +311,5 @@ def build_snapshot(bonds_all: list[Bond], quotes_day: pd.DataFrame, date, cfg: C
                     clean_mid=clean_mid, dirty_mid=dirty_mid, y_mid=y_mid, y_bid=y_bid, y_ask=y_ask,
                     ba_bp=ba_bp, dmod=dmod, volume=vol, has_quote=has_quote, good=good, benchmark=bench,
                     weight=w, anchor_cont=anchor_cont, event_excl=excl, free_float=ff,
-                    auction_obs=auction_obs, screened=screened, screened_y=screened_y)
+                    auction_obs=auction_obs, screened=screened, screened_y=screened_y,
+                    yield_quoted=yq, raw_last=raw_last)

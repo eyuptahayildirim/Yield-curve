@@ -6,7 +6,10 @@ kaynak ve fiyat. Python'un seçtiği kaynak ve fiyat da yanına yazılırsa (det
 satırda Excel ile Python karşılaştırılır: AYNI / KAYNAK FARKLI / FİYAT FARKLI.
 
 Formüller dosyaya İngilizce adlarla ve virgülle yazılır (Excel dosya biçimi böyledir); Türkçe
-Excel açınca kendisi EĞER, BUGÜN ve noktalı virgül olarak gösterir.
+Excel açınca kendisi EĞER, BUGÜN, İŞGÜNÜ ve noktalı virgül olarak gösterir.
+
+"Güncel" sayılan gün B1'deki fiyat günüdür: bugün iş günüyse bugün, hafta sonu/tatilde son iş günü
+(=İŞGÜNÜ(BUGÜN()+1;-1;Tatiller)). D1 valör: bugün ya da sonraki ilk iş günü (+ valör gecikmesi).
 """
 from __future__ import annotations
 
@@ -19,7 +22,7 @@ import pandas as pd
 
 from .config import Config, fill_template
 
-LAYOUT_VERSION = "dibs-fiyat-kontrol-v3"  # dosya özelliklerinde (keywords); şablon düzeni değişince artar
+LAYOUT_VERSION = "dibs-fiyat-kontrol-v4"  # dosya özelliklerinde (keywords); şablon düzeni değişince artar
 
 PRICE_FMT = "0.000"
 DATE_FMT = "DD.MM.YYYY"
@@ -86,20 +89,30 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
     COL["kaynak"], COL["fiyat"], COL["tarih"] = c, c + 1, c + 2
     c += 3
     if with_py:
-        COL["py_kaynak"], COL["py_fiyat"], COL["py_tarih"], COL["fark"], COL["durum"] = range(c, c + 5)
-        c += 5
+        COL["py_kaynak"], COL["py_fiyat"], COL["py_tarih"], COL["fark"], COL["durum"], COL["py_not"] = range(c, c + 6)
+        c += 6
     ncol = c - 1
 
     kim_col = {pcs: src_cols[pcs][0] - 1 for pcs in sources}  # kaynak başına Bloomberg kimliği sütunu
     excel_tpl = getattr(cfg, "excel_sec_template", None) or cfg.sec_template
 
     # ---- üst bilgi
-    rule = " -> ".join(f"{p} (bugün güncellendiyse)" for p in sources[:-1]) + f" -> {sources[-1]}"
-    ws["A1"], ws["A1"].font = "Bugün", bold
-    ws["B1"] = "=TODAY()"
+    from .takvim import get_calendar
+
+    cal = get_calendar()
+    rule = " -> ".join(f"{p} (fiyat günü güncellendiyse)" for p in sources[:-1]) + f" -> {sources[-1]}"
+    hol = [d for d in cal.full]
+    H = f"Tatiller!$A$2:$A${1 + max(len(hol), 1)}"
+    lag = int(getattr(cfg, "settle_lag_days", 0) or 0)
+    ws["A1"], ws["A1"].font = "Fiyat günü", bold
+    ws["B1"] = f"=WORKDAY(TODAY()+1,-1,{H})"
     ws["B1"].number_format = DATE_FMT
-    ws["C1"] = (f"Kural: {rule}. 'Bugün güncellendi' = LAST_UPDATE_DT bugün; bugünden eskiyse sonraki kaynağa "
-                f"geçilir. Fiyat = seçilen kaynağın PX_LAST'ı (kaynak PX_LAST vermiyorsa PX_MID).")
+    ws["C1"], ws["C1"].font = "Valör", bold
+    ws["D1"] = f"=WORKDAY(TODAY()-1,{1 + lag},{H})"
+    ws["D1"].number_format = DATE_FMT
+    ws["E1"] = (f"Kural: {rule}. Fiyat günü (B1) = bugün iş günüyse bugün, hafta sonu/tatilde son iş günü; "
+                f"LAST_UPDATE_DT bu günse kaynak güncel, eskiyse sonraki kaynağa geçilir. Fiyat = seçilen "
+                f"kaynağın PX_LAST'ı (vermiyorsa PX_MID). Tatiller sayfası panelin Takvim sayfasından gelir.")
     # Bloomberg kimlik kalıbı: tek hücre; değiştirilirse bütün formüller ona göre çeker
     ws["A2"], ws["A2"].font = "Kimlik biçimi", bold
     ws["B2"] = excel_tpl
@@ -145,6 +158,7 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         ws.cell(hdr, COL["py_tarih"], "fiyat tarihi")
         ws.cell(hdr, COL["fark"], "fark (Excel-Python)")
         ws.cell(hdr, COL["durum"], "durum")
+        ws.cell(hdr, COL["py_not"], "not (Python)")
     for j in range(1, ncol + 1):
         cell = ws.cell(hdr, j)
         cell.font, cell.fill = bold, head_fill
@@ -207,6 +221,11 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
                 ws.cell(r, COL["py_fiyat"], float(v) if v is not None and np.isfinite(float(v)) else None)
                 fd = p.get("fiyat_tarihi")
                 ws.cell(r, COL["py_tarih"], pd.Timestamp(fd).to_pydatetime() if fd is not None and fd == fd else None)
+                if str(p.get("kotasyon", "")) == "basit faiz":
+                    mp = p.get("modelin_fiyatı")
+                    ws.cell(r, COL["py_not"], f"kaynak basit faiz veriyor (%{float(v):.2f}); model fiyatı "
+                                              f"{float(mp):.3f}" if mp is not None and mp == mp else
+                                              "kaynak basit faiz veriyor")
             for key in ("py_kaynak", "py_fiyat", "py_tarih"):
                 ws.cell(r, COL[key]).fill = py_fill
             ws.cell(r, COL["py_fiyat"]).number_format = PRICE_FMT
@@ -235,6 +254,8 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
                                   FormulaRule(formula=[f'{K}{hdr + 1}="BAYAT"'], font=Font(color="C65911", bold=True)))
 
     widths = {COL["isin"]: 16, COL["isin_kodu"]: 15, COL["ad"]: 24, **{kim_col[p_]: 22 for p_ in sources}}
+    if with_py:
+        widths[COL["py_not"]] = 44
     for j in range(1, ncol + 1):
         ws.column_dimensions[_col(j)].width = widths.get(j, 13)
     ws.column_dimensions[_col(COL["durum"] if with_py else COL["tarih"])].width = 16
@@ -264,15 +285,30 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
             ws2.column_dimensions[_col(j)].width = 60 if name == "neden" else 14
         ws2.freeze_panes = "B2"
 
+    # ---- tatiller (İŞGÜNÜ formülleri için; yalnız tam gün tatiller)
+    wsh = wb.create_sheet("Tatiller")
+    wsh["A1"], wsh["B1"] = "tarih", "açıklama"
+    wsh["A1"].font = wsh["B1"].font = bold
+    for i, d in enumerate(hol, 2):
+        wsh.cell(i, 1, dt.datetime(d.year, d.month, d.day)).number_format = DATE_FMT
+        wsh.cell(i, 2, cal.holiday_name(d) or "")
+    wsh.column_dimensions["A"].width = 13
+    wsh.column_dimensions["B"].width = 50
+
     # ---- açıklama
     ws3 = wb.create_sheet("Açıklama")
     lines = [
         "FİYAT KONTROLÜ — nasıl çalışır",
         "",
         f"Kural (Python ile aynı): {rule}.",
-        "Bir kaynak 'bugün güncellenmiş' sayılır: LAST_UPDATE_DT = bugün (B1 hücresi) ve fiyatı dolu.",
+        "Bir kaynak 'güncel' sayılır: LAST_UPDATE_DT = fiyat günü (B1) ve fiyatı dolu. Fiyat günü bugün iş",
+        "günüyse bugün; cumartesi/pazar ya da tatilde son iş günü (hafta sonu çalışırken fiyatlar cumadan kalır).",
+        "D1 valör: bugün ya da sonraki ilk iş günü (cumartesi/pazar -> pazartesi; pazartesi tatilse salı).",
         "Fiyat = PX_LAST; kaynak PX_LAST yayımlamıyorsa (bazı kaynaklar yalnızca alış/orta/satış verir) PX_MID.",
-        f"Hiçbiri bugün güncellenmemişse {sources[-1]} alınır (tarihine bakılmaz).",
+        f"Hiçbiri fiyat gününde güncellenmemişse {sources[-1]} alınır (tarihine bakılmaz).",
+        "Bonolarda bazı kaynaklar (ör. ISL1) fiyat yerine basit faiz verir (34,00 = %34). Python bunu tanıyıp",
+        "fiyata çevirir: fiyat = 100 / (1 + faiz × gün / 365); 'not (Python)' sütununda yazar. Karşılaştırma ham",
+        "PX_LAST ile yapılır.",
         f"{sources[-1]} da boşsa: diğer kaynaklarda eski fiyat varsa 'BAYAT', hiç fiyat yoksa 'YOK'. Bu seriler",
         "bugünkü eğriye girmez; model adil fiyatlarını eğri + spread geçmişinden hesaplar (dibs_egri raporu,",
         "LikitOlmayan sayfası). Eski fiyatları ve tarihleri satırdaki kaynak sütunlarında görünür;",
@@ -292,6 +328,8 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         "   KAYNAK FARKLI / FİYAT FARKLI satırlarını kontrol edin (gün içinde fiyat değiştiyse fark normal).",
         "5) B1'e geçmiş bir tarih yazarak kuralın o tarihe göre nasıl seçeceğini de görebilirsiniz",
         "   (BDP fiyatları yine bugünün fiyatıdır).",
+        "6) Tatiller sayfası çalıştırma anındaki takvimdir (panel > Takvim). Yeni tatil ekleyince fiyat kontrolünü",
+        "   yeniden üretin.",
         "",
         "Python_Detay sayfası: Python'un çalıştığı anda her kaynaktan gördüğü değerler ve seçim nedeni.",
     ]

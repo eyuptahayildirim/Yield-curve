@@ -6,8 +6,11 @@ Konvansiyonlar (kod içinde tutarlı olacak şekilde seçildi):
     (Türkiye'deki "bileşik getiri" kotasyonuna yakın; Bloomberg'in YLD_YTM
     alanlarıyla birebir aynı olmayabilir, ama tüm sapmalar bu konvansiyonla
     hesaplandığı için kendi içinde tutarlıdır.)
-  * Kupon tutarı: yıllık kupon oranı / yıllık kupon sayısı (100 nominal başına).
-  * İşlemiş faiz: kupon * (takas - önceki kupon) / (sonraki kupon - önceki kupon).
+  * Kupon takvimi (Hazine): kupon dönemi 364 / yıllık kupon sayısı gün — 6 ayda bir kupon = 182 gün
+    (26 hafta; bu yüzden vadeler ve kupon günleri hep aynı haftanın gününe, çarşambaya denk gelir).
+    Kupon tarihleri vadeden geriye 182'şer gün sayılarak bulunur (takvim ayı değil).
+  * Kupon tutarı: yıllık kupon oranı / yıllık kupon sayısı (100 nominal başına; ör. %33,26 -> 16,63).
+  * İşlemiş faiz: dönem kuponu * (valör - önceki kupon) / dönem günü (182).
 """
 from __future__ import annotations
 
@@ -15,10 +18,14 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
-from dateutil.relativedelta import relativedelta
 from scipy.optimize import brentq
 
 DAYS_IN_YEAR = 365.0
+COUPON_YEAR_DAYS = 364  # Hazine kupon yılı: 2 kupon -> 182 gün, 4 kupon -> 91 gün, 1 kupon -> 364 gün
+
+
+def coupon_period_days(freq: int) -> int:
+    return int(round(COUPON_YEAR_DAYS / max(int(freq), 1)))
 
 CURVE_KINDS = ("FIXED", "ZERO")  # nominal eğriye giren türler
 
@@ -52,6 +59,18 @@ class Bond:
     def is_zero(self) -> bool:
         return self.freq == 0
 
+    def prev_next_coupon(self, settle) -> tuple:
+        """(önceki kupon, sonraki kupon) tarihleri — kontrol için (kuponsuzda (None, vade))."""
+        settle = pd.Timestamp(settle).normalize()
+        if self.is_zero:
+            return None, self.maturity
+        step = pd.Timedelta(days=coupon_period_days(self.freq))
+        k = int(np.floor((self.maturity - settle).days / step.days))
+        nxt = self.maturity - step * k
+        if nxt <= settle:
+            nxt = nxt + step
+        return nxt - step, nxt
+
     def cashflows(self, settle) -> tuple[np.ndarray, np.ndarray, float]:
         """(zamanlar [yıl], tutarlar [100 nominal], işlemiş faiz) — takas sonrası akışlar."""
         settle = pd.Timestamp(settle).normalize()
@@ -61,13 +80,13 @@ class Bond:
             t = (self.maturity - settle).days / DAYS_IN_YEAR
             return np.array([t]), np.array([100.0]), 0.0
 
-        months = 12 // self.freq
+        step = pd.Timedelta(days=coupon_period_days(self.freq))
         cpn = self.coupon / self.freq
         dates = []
         k = 0
         prev = None
         while True:
-            d = self.maturity - relativedelta(months=months * k)
+            d = self.maturity - step * k
             if d <= settle:
                 prev = d
                 break

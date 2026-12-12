@@ -120,38 +120,11 @@ def key_rate_dv01(snap: Snapshot, curve: DiscountCurve, cfg: Config) -> pd.DataF
 
 # ====================================================================== carry & roll
 def carry_roll(snap: Snapshot, pc: FitResult, cfg: Config) -> pd.DataFrame:
-    h = cfg.carry_horizon_days / 365.0
-    if cfg.funding_rate_pct is not None:
-        fund_c = np.log1p(cfg.funding_rate_pct / 100.0)
-    elif snap.anchor_cont is not None:
-        fund_c = snap.anchor_cont
-    else:
-        fund_c = float(pc.curve.fwd(np.array([1 / 365]))[0])
-    rows = []
-    for i, b in enumerate(snap.bonds):
-        t, a = snap.block.per_bond[i]
-        y_m = snap.y_mid[i] if np.isfinite(snap.y_mid[i]) else pc.y_model[i]
-        if not np.isfinite(y_m) or t[-1] <= h:
-            rows.append((b.isin, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan))
-            continue
-        s = y_m - pc.y_model[i]
-        p0 = price_from_yield(t, a, y_m)
-        paid = t <= h
-        c_paid = a[paid].sum()
-        t2, a2 = t[~paid] - h, a[~paid]
-        p_h_curve = float(np.sum(a2 * pc.curve.df(t2)))
-        y_h = yield_from_price(t2, a2, p_h_curve, y_m) + s
-        p_same = price_from_yield(t2, a2, y_m)
-        p_roll = price_from_yield(t2, a2, y_h)
-        fund = p0 * np.expm1(fund_c * h)
-        carry = p_same + c_paid - p0 - fund
-        roll = p_roll - p_same
-        dmod = snap.dmod[i] if np.isfinite(snap.dmod[i]) else mod_duration(t, a, y_m)
-        den = p0 * dmod / 1e4
-        rows.append((b.isin, carry / den, roll / den, (carry + roll) / den,
-                     carry * 1e4, roll * 1e4, (y_m - y_h) * 1e4))
-    return pd.DataFrame(rows, columns=["isin", "carry_bp", "roll_bp", "carry_roll_bp", "carry_TL_1mn",
-                                       "roll_TL_1mn", "roll_getiri_degisimi_bp"]).set_index("isin")
+    """Ayarlardaki fonlamayla (TLREF + funding_spread_bp) taşıma ve kayma; ayrıntı: tasima.py.
+    carry_bp = taşıma başabaşı, carry_roll_bp = kayma dahil başabaş (getiri bu kadar yükselirse K/Z = 0)."""
+    from .tasima import for_snapshot
+
+    return for_snapshot(snap, pc.curve, cfg)
 
 
 # ====================================================================== rich / cheap
@@ -340,8 +313,9 @@ def quality_table(hist: History) -> pd.DataFrame:
     rows = []
     for d, q in hist.quality.items():
         rows.append({"tarih": pd.Timestamp(d).date(), "durum": "İYİ" if q["ok"] else "KÖTÜ", "neden": q["neden"],
-                     "RMSE_bp": round(q["rmse_bp"], 1), "kullanılan_seri": q["kullanılan"],
-                     "ayıklanan_veri_hatası": q["ayıklanan"], "en_çok_sapan_3_seri": q["en_kötü"]})
+                     "RMSE_bp": round(q["rmse_bp"], 1), "kullanılan_seri": int(q["kullanılan"]),
+                     "ayıklanan_veri_hatası": q["ayıklanan"], "faizden_fiyata_çevrilen": q.get("faizden_çevrilen", ""),
+                     "en_çok_sapan_3_seri": q["en_kötü"]})
     df = pd.DataFrame(rows)
     if len(df):  # önce kötü günler ve veri hatası olanlar, sonra en yeni
         df["_s"] = (df["durum"] == "KÖTÜ").astype(int) * 2 + (df["ayıklanan_veri_hatası"] != "").astype(int)

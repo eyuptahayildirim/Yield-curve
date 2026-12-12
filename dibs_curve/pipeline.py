@@ -84,8 +84,11 @@ def _quality_row(snap: Snapshot, pc: FitResult, ok: bool, why: str) -> dict:
     err = np.where(np.isfinite(pc.err_bp), pc.err_bp, 0.0)
     worst = np.argsort(-np.abs(err))[:3]
     scr = np.where(snap.screened)[0] if snap.screened is not None else []
+    yq = np.where(snap.yield_quoted)[0] if snap.yield_quoted is not None else []
     return {"ok": ok, "neden": why, "rmse_bp": pc.rmse_bp, "kullanılan": int((pc.used & snap.has_quote).sum()),
             "ayıklanan": ", ".join(f"{snap.bonds[i].isin} (%{100 * snap.screened_y[i]:.1f})" for i in scr),
+            "faizden_çevrilen": ", ".join(f"{snap.bonds[i].isin} ({snap.raw_last[i]:.2f} → {snap.clean_mid[i]:.2f})"
+                                          for i in yq if np.isfinite(snap.clean_mid[i])),
             "en_kötü": ", ".join(f"{snap.bonds[i].isin} ({pc.err_bp[i]:+.0f} bp)" for i in worst
                                  if np.isfinite(pc.err_bp[i]))}
 
@@ -98,7 +101,9 @@ def fair_value_fitter(cfg: Config):
 
 
 def run_history(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | None, cfg: Config,
-                start=None, end=None, verbose: bool = True, events: pd.DataFrame | None = None) -> History:
+                start=None, end=None, verbose: bool = True, events: pd.DataFrame | None = None,
+                asof_settle=None) -> History:
+    """asof_settle: son günün (bugünkü fotoğraf) valörü. Hafta sonu çalıştırmada fiyat günü cuma, valör pazartesi."""
     bonds_all = make_bonds(static, cfg)
     names = {b.isin: b.name for b in bonds_all}
     cal = EventCalendar(cfg, events)
@@ -137,7 +142,8 @@ def run_history(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame
             a = float(s.iloc[-1]) if len(s) else None
         snap = build_snapshot(bonds_all, by_date.get(d, q.iloc[0:0]), d, cfg, bench, a,
                               exclude=cal.exclude_from_curve(d), free_float=cal.free_float(d, amt_out_mn),
-                              auction_yields=cal.auction_yields(d))
+                              auction_yields=cal.auction_yields(d),
+                              settle=asof_settle if (asof_settle is not None and k == len(dates) - 1) else None)
         if (snap.has_quote & ~snap.event_excl).sum() < 6:
             continue
         ex = snap.event_excl

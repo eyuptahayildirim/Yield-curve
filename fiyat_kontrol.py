@@ -1,6 +1,6 @@
 """Fiyat kontrol Excel'i üretir.
 
-    python fiyat_kontrol.py             Bloomberg'den bugünün fiyatlarını kaynak şelalesiyle çeker
+    python fiyat_kontrol.py             Bloomberg'den fiyat gününün (hafta sonu: son iş günü) fiyatlarını kaynak şelalesiyle çeker
                                         (ISL1 -> BGN -> BVAL) ve output/fiyat_kontrol_<tarih>.xlsx yazar:
                                         Python'un seçimi + aynı kuralı uygulayan canlı BDP formülleri.
     python fiyat_kontrol.py --sablon    Bloomberg'siz: yalnızca formüllü Fiyat_Kontrol.xlsx şablonu
@@ -88,8 +88,9 @@ def main() -> int:
     if a.sablon:
         return write_template(a.uzerine_yaz)
 
-    from dibs_curve.bbg import (BloombergClient, fetch_prices_waterfall, identifier_help, resolve_ids,
-                                resolve_template)
+    from dibs_curve.bbg import (BloombergClient, annotate_yield_quotes, fetch_prices_waterfall, fetch_static,
+                                identifier_help, resolve_ids, resolve_template)
+    from dibs_curve.takvim import date_process
     from dibs_curve.fiyat_excel import write_price_check
     from dibs_curve.universe import load_universe, universe_source
     from dibs_curve.ayarlar import apply_overrides
@@ -102,6 +103,9 @@ def main() -> int:
         print(f"{universe_source()} boş — A sütununa (A1 başlık) Bloomberg kimliklerini yazın.")
         return 1
     now = dt.datetime.now()
+    tp = date_process(now, CFG)
+    print(f"Fiyat günü {tp['fiyat_günü_metin']} (çalıştırma {tp['çalıştırma_metin']}, {tp['çalıştırma_günü']}), "
+          f"valör {tp['valör_metin']}")
     print(f"{len(ids)} kâğıt ({universe_source()}), kaynak sırası: {' -> '.join(CFG.sources())} ...")
     client = BloombergClient(CFG.bbg_host, CFG.bbg_port)
     try:
@@ -110,14 +114,19 @@ def main() -> int:
             print("\nHATA: " + identifier_help(res, CFG))
             return 1
         isins = resolve_ids(client, ids, CFG)
-        detail = fetch_prices_waterfall(client, isins, CFG, now.date())
+        detail = fetch_prices_waterfall(client, isins, CFG, tp["fiyat_günü"])
+        try:  # bonolarda basit faiz kotasyonunu işaretlemek için vade/kupon
+            detail = annotate_yield_quotes(detail, fetch_static(client, isins, CFG), tp["valör"], CFG)
+        except Exception as e:
+            print(f"(Kotasyon türü kontrol edilemedi: {e})")
     finally:
         client.close()
     summarize(detail, CFG)
     data = ROOT / a.data
     data.mkdir(exist_ok=True)
-    detail.to_csv(data / f"fiyat_secimi_{now.date().isoformat()}.csv", index=False)
-    path = write_price_check(ROOT / a.out / f"fiyat_kontrol_{now.date().isoformat()}.xlsx", isins, CFG,
+    day = tp["fiyat_günü"]
+    detail.to_csv(data / f"fiyat_secimi_{day}.csv", index=False)
+    path = write_price_check(ROOT / a.out / f"fiyat_kontrol_{day}.xlsx", isins, CFG,
                              detail=detail, run_time=now)
     print(f"Excel: {path}")
     print("Bloomberg açıkken Excel'de açın; 'durum' sütunu Python ile Excel'i karşılaştırır.")

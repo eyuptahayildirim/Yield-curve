@@ -6,6 +6,8 @@ Bloomberg verisiyle nominal DİBS eğrisini kurar ve desk için şu çıktılar�
 2. **Eğri bulutu (Kalman filtresi):** Her vade ve seri için belirsizlik bandı: göstergede dar,
    veri boşluğunda ve bayat seride geniş; PPK günlerinde genişler, karardan sonra daralır.
 3. **Rich/cheap tablosu:** Spread, z-skor, yarı ömür, makas, belirsizlik, carry ve roll-down; sinyaller.
+3b. **Fonlama analizi:** TLREF ± bp fonlamayla her serinin taşıması, kayması ve başabaş getiri
+   değişimi; fonlamaya göre ucuz/pahalı (panelde anında, raporda `Fonlama_Taşıma`).
 4. **Likit olmayan seri fiyatı:** Eğri + serinin kendi spread'i, %90 bantla.
 5. **Olay takvimi:** TCMB doğrudan alımları (APİ portföyü), Hazine geri alımları, rejim değişiklikleri.
 6. **PPK senaryoları:** İma edilen karar olasılıkları, faiz yolu dağılımı, sonuç başına seri K/Z.
@@ -60,7 +62,7 @@ call C:\Users\KULLANICI\Anaconda3\Library\bin\conda activate
 | `1_Paketleri_Kur.bat` | Eksik Python paketlerini ve blpapi'yi kurar (kurulu olanları yükseltmez) | Kurulumda paket hatası olduysa |
 | `2_Deneme_Sentetik.bat` | Bloomberg'siz deneme, `output_synthetic/` açılır | Kurulumdan sonra bir kez |
 | `3_Bloomberg_Gun_Sonu.bat` | Bloomberg'den çeker, eğriyi ve raporları üretir, `output/` açılır | Her gün |
-| `4_Fiyat_Kontrol.bat` | Yalnızca bugünün fiyatlarını çeker, fiyat kontrol Excel'ini yazar (hızlı) | Fiyatlardan şüphelendiğinizde |
+| `4_Fiyat_Kontrol.bat` | Yalnızca fiyat gününün (hafta sonu: son iş günü) fiyatlarını çeker, fiyat kontrol Excel'ini yazar (hızlı) | Fiyatlardan şüphelendiğinizde |
 | `5_Kontrol.bat` | Kurulumu, Bloomberg bağlantısını ve veriyi kontrol eder | İlk kurulumda ve sorun olduğunda |
 
 **Güncelleme:** Yeni sürümün iki dosyasını indirip aynı şekilde aynı klasöre kurun. Sizin
@@ -99,7 +101,8 @@ değiştirmediğiniz dosyalar yeni sürümle güncellenir).
    - `anchor_ticker` — gecelik çıpa, varsayılan `"BISTTREF Index"` (BIST TLREF).
    - `excel_sec_template` — fiyat kontrol Excel'indeki BDP kimlik kalıbı, varsayılan da
      `"{id}@{pcs} Corp"`. Excel'de B2 hücresinden de değiştirilebilir.
-   - `settle_lag_days` — valör; `5_Kontrol.bat` Bloomberg'le aynı değilse doğru değeri söyler.
+   - `settle_lag_days` — valör gecikmesi (T+0 = 0). Valör Türkiye takvimiyle hesaplanır (bölüm 4c);
+     `5_Kontrol.bat` Bloomberg'in valörüyle aynı değilse söyler.
 3. **`5_Kontrol.bat`** çalıştırın. `HATA` satırı kalmayana kadar düzeltin (bölüm 5).
 
 ---
@@ -116,8 +119,13 @@ gerekmez). Siyah pencere açık kaldıkça panel çalışır; kapatınca panel d
 3. Sağ üstten **Bloomberg: eğri + rapor (tam)** seçip **▶ Çalıştır**'a basın (gün içinde hızlı
    güncelleme için "hızlı"). Log **Çalıştır ve log** sayfasında canlı akar; bitince sonuçlar yenilenir.
 4. Sonuçlar:
-   - **Genel bakış:** tarih, RMSE, TLREF, kısa uç bazı, sinyal sayısı, bugünkü uyum; eğri grafiği
-     (piyasa noktaları, model getirileri, Kalman %90 bandı), fiyat kaynakları, sinyaller, PPK yolu.
+   - **Genel bakış:** fiyat günü ve valör, RMSE, TLREF, kısa uç bazı (TLREF'e ve politika faizine göre),
+     sinyal sayısı, bugünkü uyum; **tarih süreci şeridi** (çalıştırma → fiyat günü → valör → sonraki PPK);
+     eğri grafiği (piyasa noktaları, model getirileri, sıfır ve par getiri, Kalman %90 bandı), fiyat
+     kaynakları, sinyaller, gecelik faiz yolu (TLREF, politika faizi ve fonlama çizgileriyle).
+   - **Fonlama / taşıma:** fonlama tabanı (TLREF / politika faizi / sabit), ± bp (ör. +100, −100) ve ufuk
+     (1 gün, 1 hafta, 1 ay, 3 ay, ilk PPK'ya kadar) girin; her seri için taşıma, kayma, başabaş ve
+     fonlamaya göre ucuz/pahalı anında hesaplanır (bölüm 4d).
    - **Eğri ve bulut:** eğri, gecelik forward ve PPK basamakları, vadeye göre belirsizlik, geçmiş.
    - **Rich / cheap:** sıralanabilir, aranabilir tablo ve grafik; yalnızca sinyaller / iyi kotasyon filtresi.
    - **Likit olmayan:** bugün kotasyonu olmayan ya da bayat serilerin adil fiyatı ve %90 bandı.
@@ -133,7 +141,8 @@ gerekmez). Siyah pencere açık kaldıkça panel çalışır; kapatınca panel d
 | Kâğıt listesi | `BOND.xlsx` | Kimlik ekle/sil, toplu yapıştır; diğer sütunlarınız korunur, eski dosya `BOND.yedek.xlsx` |
 | Olaylar | `events.csv` | TCMB alımı, Hazine geri alımı/ihracı, rejim değişikliği |
 | PPK | ayarlar + `ppk_scenarios.csv` | PPK karar tarihleri; desk senaryoları (karar, olasılık) |
-| Ayarlar | `ayarlar.json` | Göstergeler, geçmiş gün sayısı, valör, kaynak sırası, kimlik kalıbı, TLREF tickerı, veri temizliği eşikleri, sinyal eşikleri |
+| Takvim ve valör | `tatiller.csv` | Resmi tatiller (tam/yarım gün); şimdi çalıştırınca fiyat günü ve valör ne olur |
+| Ayarlar | `ayarlar.json` | Göstergeler, geçmiş gün sayısı, valör gecikmesi, politika faizi, fonlama spread'i ve taşıma ufku, kaynak sırası, kimlik kalıbı, TLREF tickerı, veri temizliği eşikleri, sinyal eşikleri |
 
 Panelde yapılan ayarlar `ayarlar.json`'a yazılır ve `settings.py`'nin üstüne uygulanır;
 `settings.py`'ye elle dokunmak gerekmez. Bir alanı "varsayılana dön" ile `settings.py` değerine
@@ -150,9 +159,12 @@ olabilir.
 
 Her kâğıt için, Excel'deki `=BDP("YN434207@ISL1 Corp";"LAST_UPDATE_DT")` mantığıyla:
 
-1. **ISL1**'in `LAST_UPDATE_DT`'si **bugün** ve `PX_LAST`'ı doluysa → ISL1 fiyatı.
-2. ISL1'in tarihi bugünden eskiyse: **BGN**'in `LAST_UPDATE_DT`'si bugün ve `PX_LAST`'ı doluysa → BGN fiyatı.
-3. BGN'in tarihi de bugünden eskiyse → **BVAL** fiyatı (tarihine bakılmaz).
+1. **ISL1**'in `LAST_UPDATE_DT`'si **fiyat günü** ve `PX_LAST`'ı doluysa → ISL1 fiyatı.
+2. ISL1'in tarihi eskiyse: **BGN**'in `LAST_UPDATE_DT`'si fiyat günü ve `PX_LAST`'ı doluysa → BGN fiyatı.
+3. BGN'in tarihi de eskiyse → **BVAL** fiyatı (tarihine bakılmaz).
+
+**Fiyat günü** = bugün iş günüyse bugün; cumartesi, pazar ya da tatilde son iş günü. Hafta sonu
+çalışırken fiyatlar cumadan kalır ve cuma güncellenen kaynak "güncel" sayılır (bölüm 4c).
 4. BVAL da boşsa: ISL1/BGN'de eski fiyat varsa **`BAYAT`**, hiç fiyat yoksa **`YOK`**.
 
 **BAYAT seriler ne olur?** Bugünkü eğriye girmezler: haftalar önceki bir fiyatı bugünün fiyatı
@@ -179,9 +191,17 @@ Bloomberg açıkken Excel'de açın. Her satırda:
 |---|---|
 | Kimlik, ISIN, Ad | BOND.xlsx'teki kimlik; ISIN ve ad `BDP` ile (`ID_ISIN`, `NAME`) |
 | ISL1 / BGN / BVAL: kimlik, son güncelleme, PX_LAST, PX_MID | Kimlik B2'deki kalıptan (ör. `YN434207@BVAL Corp`); diğerleri canlı `BDP` formülleri |
-| Excel'in seçimi: kaynak, fiyat, fiyat tarihi | Yukarıdaki kural, Excel formülüyle (`EĞER`/`BUGÜN`) |
+| Excel'in seçimi: kaynak, fiyat, fiyat tarihi | Yukarıdaki kural, Excel formülüyle; fiyat günü B1 = `İŞGÜNÜ(BUGÜN()+1;-1;Tatiller)`, valör D1 |
 | Python'un seçimi: kaynak, fiyat, fiyat tarihi | Programın çektiği ve modelde kullandığı değerler |
 | fark, durum | `AYNI` (yeşil) / `BAYAT`, `YOK` (sarı) / `KAYNAK FARKLI`, `FİYAT FARKLI` (kırmızı) |
+| not (Python) | Kaynak bonoda fiyat yerine basit faiz verdiyse: ham değer ve modelin kullandığı fiyat |
+
+**Bonolarda faiz kotasyonu:** Bazı kaynaklar (ör. ISL1) kuponsuz senetlerde `PX_LAST`'ı fiyat yerine
+piyasa usulü **basit faiz** olarak verir (34,00 = %34). Model bunu tanır (fiyat olarak okununca getiri
+anlamsız, basit faiz olarak okununca makul) ve fiyata çevirir: `fiyat = 100 / (1 + faiz × gün / 365)`.
+Alış/satış faizleri de çevrilir (faizde alış > satış, fiyatta tersi). 1 yıldan uzun kuponsuzlarda
+yıllık bileşik faiz yorumu da denenir; komşu serilere en yakını seçilir. Çevrilenler `Geçmiş_Kalite`
+sayfasında ve panelde **Veri kalitesi**'nde listelenir.
 
 Python verisi çekildikten sonra ISL1'de yeni işlem olduysa küçük fiyat farkı normaldir; dosyayı
 aynı gün açın. `Python_Detay` sayfasında Python'un her kaynaktan gördüğü değerler ve seçim nedeni
@@ -209,14 +229,67 @@ Aranan `=`, Yeni değer `=` → **Tümünü Değiştir** (formüller Excel'e yen
 - **Uyum kalitesi kapısı:** eğrisi makul aralık dışına çıkan ya da fiyatlama RMSE'si 100 bp'yi aşan gün
   "kötü" sayılır; spread istatistiğine, z-skora, backtest'e ve Kalman'a girmez. Raporun `Geçmiş_Kalite`
   sayfası (panelde **Veri kalitesi**) kötü günleri ve o gün eğriden en çok sapan 3 seriyi gösterir.
-- **TLREF yumuşak çıpa:** Eğrinin bugünden ilk PPK'ya kadarki segmenti TLREF'e sabit değil, yumuşak
-  bağlıdır. Kısa bonolar TLREF'in kalıcı olarak altında/üstünde işlem görüyorsa (ör. TLREF %39, bonolar
-  ≈%31 gecelik eşdeğeri) eğri bonolara oturur ve fark **kısa uç bazı** olarak raporlanır. PPK basamaklarına
-  zikzak engelleyen düzgünlük önseli uygulanır (Kalman'da da).
+- **TLREF çıpası çok zayıf:** Eğrinin bugünden ilk PPK'ya kadarki segmenti TLREF'e çok zayıf bağlıdır
+  (`lam_anchor` = 0,0001). TLREF haftalık repo kapalıyken politika faizini değil koridorun üstünü
+  (gecelik borç verme) izler; kısa bonolar da TLREF'ten kalıcı farklı işlem görebilir. İlk segmentte
+  vadesi dolan bono yokken güçlü bir çıpa bu farkı bir sonraki PPK'ya sahte indirim olarak yığardı
+  (sentetik testte gerçek −600 bp baz −130 bp, ilk PPK adımı −170 yerine −765 bp çıkıyordu). Şimdi segment
+  bono varsa veriden, yoksa "sonraki PPK'da değişim yok" önselinden belirlenir; fark **kısa uç bazı**
+  olarak TLREF'e ve politika faizine göre raporlanır. PPK basamaklarına zikzak engelleyen düzgünlük
+  önseli uygulanır (Kalman'da da).
+- **Kupon takvimi:** Hazine kuponları 6 ayda bir = **182 günde** bir öder (364 günlük kupon yılı); vadeler
+  ve kupon günleri bu yüzden hep çarşambaya denk gelir. Kupon tarihleri vadeden geriye 182'şer gün
+  sayılır, işlemiş faiz = dönem kuponu × gün / 182. `5_Kontrol.bat` sonraki kupon tarihini ve işlemiş
+  faizi Bloomberg'le (`NXT_CPN_DT`, `INT_ACC`) karşılaştırır.
+- **Par getiri:** Grafikteki noktalar kuponlu seri getirisidir; sıfır faiz eğrisiyle değil par getiri
+  eğrisiyle (yeşil-mavi noktalı) kıyaslanır. Yüksek faizde kupon etkisi uzun uçta 2–3 puana çıkar.
 - **Uzun uç:** en uzun serinin vadesinden sonra forward düz tutulur; grafikler ve geçmiş tablosu orada kesilir.
 - **Göstergeler:** `settings.py > benchmark_isins` (varsayılan 2 yıl TRT130928T38, 5 yıl TRT160431T35,
   10 yıl TRT050935T13; panelden değiştirilebilir). Boş bırakılırsa 1 yıldan uzun vadelerde hacme göre seçilir.
 - **Evren filtresi:** yalnızca TRY cinsinden ve ISIN'i TRT/TRB ile başlayan kâğıtlar eğriye girer.
+
+---
+
+## 4c. Tarih süreci: fiyat günü ve valör (Türkiye takvimi)
+
+| Çalıştırma | Fiyat günü | Valör |
+|---|---|---|
+| İş günü (ör. cuma akşamı) | o gün | o gün (T+0) |
+| Cumartesi / pazar | cuma (son iş günü) | pazartesi |
+| Pazartesi tatilse, hafta sonu | cuma | salı |
+| Bayram tatilinde | tatilden önceki son iş günü | tatilden sonraki ilk iş günü |
+
+- Kaynak şelalesi `LAST_UPDATE_DT`'yi fiyat gününe göre değerlendirir; hafta sonu ISL1 cuma güncellendiyse
+  ISL1 seçilir (önceden hafta sonu her şey BVAL'a düşüyordu).
+- Model bugünkü fotoğrafı fiyat gününün fiyatları ve valörle kurar. Kısa vadeli bonoların getirisi
+  valöre çok duyarlıdır (60 günlük bonoda 1 günlük valör farkı ≈ 70 bp).
+- Geçmişte her fiyat günü için valör o gündür (+ valör gecikmesi); tatil günlerine düşen Bloomberg
+  satırları geçmişten çıkarılır.
+- Tatiller kurulum klasöründeki `tatiller.csv`'den okunur (panel → **Takvim ve valör**). Dosya yoksa
+  yerleşik liste kullanılır: 2024–2027 resmi tatilleri, dini bayramlar Diyanet takvimine göre.
+  2028 bayramlarını Diyanet takvimi yayımlanınca ekleyin; panel listenin bittiğini uyarır. Arife ve
+  28 Ekim yarım gündür, iş günü sayılır (piyasa kapalıysa türünü "tam" yapın).
+- Program her çalıştırmada Bloomberg'in valörünü (`SETTLE_DT`) de alır; takvimle farklıysa uyarır.
+- Fiyat kontrol Excel'inde fiyat günü B1, valör D1 hücresinde; tatiller `Tatiller` sayfasında.
+
+## 4d. Fonlama maliyetine göre ucuz / pahalı
+
+Pozisyon gecelik repo ile fonlanır: fonlama = taban (TLREF, politika faizi ya da sabit oran) ± spread,
+basit faiz, her gün yenilenir. Ufuk içindeki kupon/itfa borcu azaltır. Panelde **Fonlama / taşıma**
+sayfasında spread'e +100 ya da −100 yazınca bütün seriler anında yeniden hesaplanır.
+
+| Sütun | Anlamı |
+|---|---|
+| getiri − fonlama (bp) | serinin bileşik getirisi − fonlamanın bileşik eşdeğeri (kaba gösterge) |
+| taşıma (TL / 1 mn) | getiri değişmezse ufuk sonundaki kâr/zarar |
+| kayma (TL / 1 mn) | eğri bugünkü şekliyle kalırsa vade kısalmasından gelen kâr/zarar |
+| başabaş (bp) | ufuk sonunda getiri bu kadar yükselirse K/Z sıfır; + = fonlamaya göre ucuz, − = pahalı |
+| toplam avantaj (bp) | kayma dahil başabaş + modelin rich/cheap avantajı |
+| fonlamaya göre | UCUZ / PAHALI / NÖTR (başabaş makasın yarısından küçükse) |
+
+"Rapor varsayılanı yap" düğmesi spread ve ufku Ayarlar'a yazar; Excel raporunun `Fonlama_Taşıma`
+sayfası ve RichCheap'teki carry sütunları bir sonraki çalıştırmada bu değerlerle hesaplanır.
+Politika faizi Ayarlar'dan girilir (PPK kararından sonra güncelleyin).
 
 ---
 
@@ -302,7 +375,7 @@ ile yeniden üretin (`kurulum/dibs_kurulum.py`, `kurulum/Kurulumu_Baslat.bat`).
 
 | Sayfa | İçerik |
 |---|---|
-| Özet | Uyum hatası (RMSE), göstergeler, çıpa faizi, sinyal sayısı, notlar |
+| Özet | Fiyat günü, valör, çalıştırma zamanı, uyum hatası (RMSE), göstergeler, çıpa faizi, kısa uç bazı (TLREF ve politika faizine göre), faizden çevrilen bonolar, fonlama, sinyal sayısı, notlar |
 | RichCheap | Her seri için piyasa, alış/satış, makas, **gösterge_spread** ve **adil_sapma** (bp, z, avantaj, yarı ömür), sinyal, carry/roll (bp ve 1 milyon TL başına TL) |
 | LikitOlmayan | Son iyi kotasyon tarihi, spread tahmini, adil getiri, adil temiz fiyat, ±bp bant, bugünkü piyasa−adil farkı |
 | KRD_DV01 | 0.25Y … 10Y vade dilimi DV01 (TL / 1 milyon nominal / +1bp) |
@@ -313,6 +386,8 @@ ile yeniden üretin (`kurulum/dibs_kurulum.py`, `kurulum/Kurulumu_Baslat.bat`).
 | PPK_KZ_<tarih> | Bir sonraki toplantının her sonucu için seri bazında K/Z (TL / 1 milyon nominal) |
 | Olaylar, Olay_Birikim | Olay listesi; seri bazında birikmiş TCMB alımı ve serbest dolaşım oranı |
 | Geçmiş_Eğri | Günlük 3A/1Y/2Y/5Y/10Y sıfır faizleri ve uyum hataları |
+| Geçmiş_Kalite | Kötü uyumlu günler, ayıklanan veri hataları, faizden fiyata çevrilen bonolar, en çok sapan seriler |
+| Fonlama_Taşıma | Ayarlardaki fonlama (TLREF + bp) ve ufukla: taşıma, kayma, başabaş, fonlamaya göre ucuz/pahalı |
 | BT_Fiyatlama | Bir-dışarıda testi: Kalman / statik model / sadece eğri / bayat fiyat hatası |
 | BT_Kalibrasyon | Bir gün önceden tahmin bantlarının gerçekleşen kapsama oranı (%50/%68/%90/%95) |
 | BT_Sinyal_* | Sinyal kaynaklarının (olay filtreli/filtresiz) karşılaştırması, seri bazında sonuçlar, duyarlılık, işlem listesi |
@@ -381,26 +456,35 @@ kupon ve itfa kazancı stopajlı). Bankalar arası fiyatı bankalar belirlediği
 Bunlar gerçek piyasa sonuçları değil, kodun doğru çalıştığını gösteren kontrollerdir
 (`python demo_synthetic.py`).
 
-- **Kotasyonu yokmuş gibi fiyatlama (MAE):** Kalman 5,5 bp, statik model 10,6 bp, bayat fiyat
-  14,0 bp. Son kotasyonu 10 günden eski serilerde: Kalman 10,0 bp, bayat fiyat 43,6 bp.
-- **Likit olmayan seri fiyatı:** tahmini spread ile gerçek spread arasında korelasyon 0,82, ortalama
-  mutlak fark 7,0 bp.
-- **Bulut kalibrasyonu:** Gerçek getiri, %90 bandın içinde zamanın %93'ünde kaldı. Bugün
-  kotasyonu olmayan serilerde de oran aynı. Bantlar hafif temkinli.
-- **Sinyaller:** Maliyet sonrasında yalnızca gösterge-spread kaynağı pozitif (+2,7 bp/işlem).
+- **Kotasyonu yokmuş gibi fiyatlama (MAE):** Kalman 6,7 bp, statik model 13,8 bp, bayat fiyat
+  16,8 bp. Son kotasyonu 10 günden eski serilerde: Kalman 9,0 bp, bayat fiyat 41,2 bp. (0.6.0'da
+  sentetik piyasa Türkiye tatillerini ve 182 günlük kuponu kullanıyor; sayılar önceki sürümle doğrudan
+  kıyaslanamaz. Aynı veride 0.5.0 kodu 6,7 / 12,8 bp veriyor: fark yalnızca zayıflatılan TLREF çıpasından.
+  Bu sentetik piyasada TLREF bonolarla tutarlı olduğu için güçlü çıpa avantajlı; gerçekte TLREF ile
+  bonolar arasında yüzlerce bp baz olduğundan zayıf çıpa seçildi.)
+- **Likit olmayan seri fiyatı:** tahmini spread ile gerçek spread arasında korelasyon 0,84, ortalama
+  mutlak fark 5,8 bp.
+- **Bulut kalibrasyonu:** Gerçek getiri, %90 bandın içinde zamanın %95'inde kaldı. Bugün
+  kotasyonu olmayan serilerde de oran aynı. Bantlar biraz temkinli.
+- **Sinyaller:** Maliyet sonrasında yalnızca gösterge-spread kaynağı pozitif (+3,5 bp/işlem).
   Svensson tabanlı sinyaller, PPK basamaklarını göremediği için zarar ediyor.
 - **Bozuk veri testi** (gerçekte görülen iki sorun sentetik veriye eklendi: vadesine 80 gün kala
   fiyatı donmuş, hacmi en yüksek bir bono ve TLREF'in bonoların ima ettiğinden 800 bp yüksek olması):
-  önceki sürümde 0,25 yıl sıfır faiz %85'e çıkıyor, kısa bonolar eğriden 600 bp sapıyor, Kalman
-  basamakları %41→31→35 zikzak yapıyordu. Bu sürümde bozuk fiyat 16 gün ayıklandı, sıfır faiz %52'yi
-  geçmedi, kısa bonolarda sapma 6 bp ve 1 bp, Kalman basamakları %33,8→33,3→32,9 (baz yakalandı).
+  0.4'te 0,25 yıl sıfır faiz %85'e çıkıyor, kısa bonolar eğriden 600 bp sapıyor, Kalman
+  basamakları %41→31→35 zikzak yapıyordu. Bu sürümde bozuk fiyat 20 gün ayıklandı, sıfır faiz %45'i
+  geçmedi, kısa bonoda sapma 2 bp, Kalman basamakları %31,8→31,1→30,7 (baz yakalandı).
+- **Baz testi** (TLREF bonolardan 600 bp yüksek, Kalman kapalı): ilk segmentte bono yokken kısa uç bazı
+  ve ilk PPK adımı — çıpa 0,01 ile −131 / −765 bp, çıpa 0,0001 ile −612 / −160 bp (doğrusu ≈ −600 / −170).
 - **Olay filtresi:** Sentetik piyasada TCMB alımının etkisi birkaç günde söndüğü için SAT
   engelinin katkısı sınırlı çıktı. Gerçek veride Merkez aynı seriyi tekrar tekrar alıyorsa
   sonuç farklı olabilir; `BT_Sinyal_Kaynaklar` sayfasında `pc` ile `pc+olay` satırlarını kıyaslayın.
 
 ## Bilinen sınırlamalar ve sıradaki adımlar
 
-- Türkiye resmi tatilleri valör hesabına dahil değil. Hesap yalnızca hafta sonunu atlıyor.
+- Tatil listesi 2027 sonuna kadar dolu; 2028 dini bayramları Diyanet takvimi yayımlanınca panelden
+  eklenmeli. Hükümetin ilan ettiği ek idari izin günleri piyasa tatili değilse eklenmemeli.
+- Fonlama analizi seriyi tek başına (outright) değerlendirir; fonlama oranı ufuk boyunca sabit kabul
+  edilir (PPK'da fonlamanın değişmesi henüz hesaba girmiyor).
 - Geçmiş günlerde kaynak seçimi (ISL1 → BGN → BVAL) yaklaşıktır: BDH'de `LAST_UPDATE_DT` olmadığı için
   "bugün güncellenmiş" yerine "önceki günden taşınmamış" ölçütü kullanılır. Bugünkü seçim kesindir.
 - TCMB alım duyuruları `events.csv`'ye elle girilir; haber akışından otomatik çekme henüz yok.

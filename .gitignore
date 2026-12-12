@@ -25,3 +25,6 @@ BOND.xlsx
 ayarlar.json
 BOND.yedek.xlsx
 Fiyat_Kontrol.eski.xlsx
+
+# Kullanıcının tatil listesi (panel > Takvim)
+tatiller.csv

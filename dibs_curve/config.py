@@ -67,6 +67,8 @@ class Config:
     fit_max_rmse_bp: float = 100.0
     fit_max_dev_bp: float = 2500.0  # sıfır faizlerin piyasa getirilerinin medyanından en büyük sapması
     resid_clip_bp: float = 1000.0  # spread geçmişinde bundan büyük sapmalar veri hatası sayılır
+    # Valör: fiyat günü (hafta sonu/tatilde çalıştırma gününden sonraki ilk iş günü) + bu kadar iş günü.
+    # Türkiye takvimi (tatiller.csv) kullanılır: cumartesi/pazar -> pazartesi, pazartesi tatilse salı.
     settle_lag_days: int = 0  # T+0 = 0, T+1 = 1 (iş günü)
 
     # ---------------------------------------------------------------- kotasyon kalitesi / ağırlık
@@ -92,8 +94,10 @@ class Config:
     hard_outlier_bp: float = 75.0  # bundan büyük ve aşağıdaki MAD eşiğini aşan baskılar atılır
     hard_outlier_mad_k: float = 6.0
     # TLREF yumuşak çıpa: ilk segment (bugün -> ilk PPK) serbest; TLREF'ten sapması cezalandırılır.
-    # Kısa bonolar TLREF'ten kalıcı olarak farklı işlem görüyorsa (baz) veri kazanır, yoksa TLREF.
-    lam_anchor: float = 1e-2
+    # Çok küçük tutulur: TLREF bazen politika faizini değil koridorun üstünü izler (haftalık repo kapalıyken)
+    # ve ilk segmentte bono yokken güçlü çıpa farkı bir sonraki PPK'ya sahte indirim olarak yığar.
+    # Bu ağırlıkla ilk segment, bono yoksa "sonraki PPK'da değişim yok" önseline göre belirlenir.
+    lam_anchor: float = 1e-4
     fwd_bounds: tuple = (0.0, 1.5)  # forward'ların (sürekli bileşik) izin verilen aralığı
 
     # ---------------------------------------------------------------- adil değer eğrisi (katman 2)
@@ -112,8 +116,12 @@ class Config:
     z_window: int = 60
     z_min_periods: int = 20
     krd_tenors: tuple = (0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0)
-    carry_horizon_days: int = 30
-    funding_rate_pct: float | None = None  # None = çıpa (TLREF) kullanılır
+    carry_horizon_days: int = 30  # taşıma/kayma ufku (gün)
+    funding_spread_bp: float = 0.0  # fonlama = TLREF + bu kadar bp (panelde Fonlama sayfasından da değişir)
+    funding_rate_pct: float | None = None  # doluysa TLREF yerine bu sabit oran (basit, %)
+    # TCMB politika faizi (bir hafta vadeli repo, %): grafiklerde çizgi, kısa uç bazı ve fonlama tabanı için.
+    # PPK kararından sonra Ayarlar'dan güncelleyin.
+    policy_rate_pct: float | None = 36.0
 
     # ---------------------------------------------------------------- sinyal / backtest
     # Sinyal kaynağı: "pc" = gösterge (fiyatlama) eğrisine spread — hedge'lenebilir ölçü

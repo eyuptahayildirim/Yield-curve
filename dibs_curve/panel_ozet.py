@@ -47,6 +47,12 @@ def table(df: pd.DataFrame | None, max_rows: int | None = None) -> dict | None:
             "rows": [[_js(v) for v in row] for row in d.itertuples(index=False, name=None)]}
 
 
+def _gun(d) -> str:
+    from .takvim import fmt
+
+    return fmt(d)
+
+
 def _arr(x) -> list:
     return [_js(v) for v in np.asarray(x, dtype=float)]
 
@@ -64,13 +70,16 @@ def build(hist, out: dict, cfg, tag: str = "", extra: dict | None = None, images
     Tf = np.round(np.linspace(0.0, min(3.0, tmax), 300), 4)
 
     egri = {"T": _arr(T), "fiyatlama_sifir": _arr(pc.curve.zero_annual(T) * 100),
+            "fiyatlama_par": _arr(pc.curve.par_yield_annual(T) * 100),
             "adil_sifir": _arr(fv.curve.zero_annual(T) * 100),
             "fwd_T": _arr(Tf), "fiyatlama_fwd": _arr(100 * 365 * np.expm1(pc.curve.fwd(Tf) / 365)),
-            "tlref": _js(anchor)}
+            "tlref": _js(anchor), "politika": _js(getattr(cfg, "policy_rate_pct", None))}
     if kd is not None:
         egri["kf_sifir"] = _arr(kd.state.curve.zero_annual(T) * 100)
         egri["kf_fwd"] = _arr(100 * 365 * np.expm1(kd.state.curve.fwd(Tf) / 365))
-        unc = out.get("uncertainty")
+        unc = out.get("uncertainty_fine")
+        if not isinstance(unc, pd.DataFrame) or not len(unc):
+            unc = out.get("uncertainty")
         if isinstance(unc, pd.DataFrame) and len(unc):
             u = unc if "vade_yıl" in unc.columns else unc.reset_index()
             u = u[u["vade_yıl"] <= tmax]
@@ -104,6 +113,7 @@ def build(hist, out: dict, cfg, tag: str = "", extra: dict | None = None, images
 
     return {
         "meta": {"tarih": str(pd.Timestamp(asof).date()), "valor": str(snap.settle.date()),
+                 "tarih_metin": _gun(asof), "valor_metin": _gun(snap.settle),
                  "olusturma": dt.datetime.now().strftime("%Y-%m-%d %H:%M"), "surum": __version__,
                  "sentetik": "SENTETIK" in tag.upper(), "etiket": tag},
         "kpi": kpi,
@@ -117,7 +127,10 @@ def build(hist, out: dict, cfg, tag: str = "", extra: dict | None = None, images
         "backtest": {"fiyatlama": table(out.get("loo_summary")), "sinyal_kaynaklar": table(out.get("sources"))},
         "fiyat": table(fiyat) if isinstance(fiyat, pd.DataFrame) else None,
         "fiyat_sayilari": counts,
-        "baz_bp": {"fiyatlama": _js(out.get("basis_pc")), "kalman": _js(out.get("basis_kf"))},
+        "baz_bp": {"fiyatlama": _js(out.get("basis_pc")), "kalman": _js(out.get("basis_kf")),
+                   "politika": _js(out.get("basis_pol"))},
+        "tarih": out.get("tarih"),
+        "tasima_girdi": out.get("tasima_girdi"),
         "resimler": images or [],
     }
 

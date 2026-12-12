@@ -34,7 +34,12 @@ def make_synthetic(asof="2026-12-09", n_days=230, seed=7, cfg: Config | None = N
     cfg = cfg or Config()
     rng = np.random.default_rng(seed)
     asof = pd.Timestamp(asof)
-    dates = pd.bdate_range(end=asof, periods=n_days)
+    # Türkiye iş günleri (resmi tatiller hariç) — gerçek veriyle aynı takvim; valör = fiyat günü (T+0)
+    from .takvim import TrCalendar
+
+    _cal = TrCalendar()
+    _all = pd.bdate_range(end=asof, periods=int(n_days * 1.08) + 25)
+    dates = pd.DatetimeIndex([d for d in _all if _cal.is_business_day(d)][-n_days:])
     start = dates[0]
     ppk_eff = cfg.ppk_effective()
 

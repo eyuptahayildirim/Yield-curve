@@ -46,10 +46,14 @@ class DiscountCurve:
         raise NotImplementedError
 
     def par_yield_annual(self, T, freq: int = 2):
-        """Yarı yıllık kuponlu par tahvilin yıllık bileşik eşdeğer getirisi."""
+        """Kuponlu par tahvilin (Hazine takvimi: 182 günde bir kupon) yıllık bileşik getirisi.
+        Kupon dönemi faizi r ise yıllık bileşik = (1 + r)^(365/182) - 1 — seri getirileriyle aynı konvansiyon."""
+        from .bonds import coupon_period_days
+
         T = np.atleast_1d(np.asarray(T, dtype=float))
         out = np.empty_like(T)
-        h = 1.0 / freq
+        pdays = coupon_period_days(freq)
+        h = pdays / 365.0
         for k, tt in enumerate(T):
             if tt <= h:
                 out[k] = (1.0 / self.df(tt)) ** (1.0 / tt) - 1.0
@@ -59,8 +63,8 @@ class DiscountCurve:
             dfs = self.df(times)
             acc_frac = 1.0 - times[0] / h  # işlemiş faiz oranı (dönem başından bugüne)
             # temiz fiyat = 100  <=>  kirli = 100 + işlemiş faiz
-            c = freq * (1.0 - dfs[-1]) / (dfs.sum() - acc_frac)
-            out[k] = (1.0 + c / freq) ** freq - 1.0
+            r = (1.0 - dfs[-1]) / (dfs.sum() - acc_frac)
+            out[k] = (1.0 + r) ** (365.0 / pdays) - 1.0
         return out
 
     def price(self, block: CFBlock):

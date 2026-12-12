@@ -13,18 +13,19 @@ CFG = Config(
     sec_template="{id}@{pcs} Corp",
     # Fiyat kontrol Excel'indeki BDP formüllerinin kalıbı (Excel'de B2 hücresinden de değişir)
     excel_sec_template="{id}@{pcs} Corp",
-    # Fiyat kaynağı sırası: her seri için ISL1'in LAST_UPDATE_DT'si bugünse ISL1, değilse BGN'nin
-    # LAST_UPDATE_DT'si bugünse BGN, o da değilse BVAL. Fiyat = seçilen kaynağın PX_LAST'ı.
+    # Fiyat kaynağı sırası: her seri için ISL1'in LAST_UPDATE_DT'si fiyat günüyse ISL1, değilse BGN'nin
+    # LAST_UPDATE_DT'si fiyat günüyse BGN, o da değilse BVAL. Fiyat = seçilen kaynağın PX_LAST'ı.
+    # Fiyat günü = bugün iş günüyse bugün; hafta sonu/tatilde son iş günü (tatiller.csv, panel > Takvim).
     price_sources=("ISL1", "BGN", "BVAL"),
     static_source="BGN",  # kupon/vade gibi sabit bilgilerin çekildiği kaynak
     price_field="last",  # modelin fiyatı: seçilen kaynağın PX_LAST'ı ("mid" = alış-satış ortası)
     # Gecelik çıpa: TLREF (BIST TLREF endeksi), PX_LAST yüzde olarak
     anchor_ticker="BISTTREF Index",
-    settle_lag_days=0,  # T+0
+    settle_lag_days=0,  # T+0: valör = fiyat günü; hafta sonu/tatilde çalıştırınca sonraki ilk iş günü
     # Gösterge tahviller (ISIN): 2 yıl, 5 yıl, 10 yıl. Boş liste = hacme göre otomatik (1 yıldan uzunlar)
     benchmark_isins=["TRT130928T38", "TRT160431T35", "TRT050935T13"],
     signal_source="pc",
-    carry_horizon_days=30,
+    carry_horizon_days=30,  # taşıma ufku (gün); fonlama = TLREF + funding_spread_bp (panel > Fonlama)
     # Bireysel stopaj varsayımı: %0 uygulaması 31.12.2026'ya kadar alınan DİBS'ler için geçerli.
     # Uzatılmazsa 1 Ocak'tan sonra yapılan alımlar için 10 yazın (vergi ekibiyle teyit edin).
     retail_withholding_pct=0.0,

@@ -42,7 +42,8 @@ JOBS = {
     "egri_hizli": ("Bloomberg: eğri (hızlı)", ["run_bloomberg.py", "--no-backtest"],
                    "Aynısı, backtest'siz — gün içinde hızlı güncelleme için."),
     "fiyat": ("Bloomberg: yalnızca fiyat kontrolü", ["fiyat_kontrol.py"],
-              "Bugünün fiyatlarını çeker ve fiyat kontrol Excel'ini yazar (eğri kurmaz, birkaç saniye)."),
+              "Fiyat gününün (hafta sonu: son iş günü) fiyatlarını çeker ve fiyat kontrol Excel'ini yazar "
+              "(eğri kurmaz, birkaç saniye)."),
     "kontrol": ("Kurulum ve veri kontrolü", ["kontrol.py"],
                 "Bloomberg bağlantısı, kimlikler, fiyat kaynakları, kupon/valör, çıpa ve eğri uyumu."),
     "deneme": ("Sentetik deneme (Bloomberg'siz)", ["demo_synthetic.py"],
@@ -330,6 +331,46 @@ def senaryolar_kaydet(data: dict) -> str:
     return f"{len(rows)} senaryo satırı kaydedildi"
 
 
+def fonlama(q: dict) -> dict:
+    """Fonlama/taşıma analizi: son çalıştırmanın girdileriyle, panelde girilen spread ve ufukla anında."""
+    from dibs_curve import tasima as TS
+    from dibs_curve.panel_ozet import table
+
+    oz = ozet()
+    inp = oz.get("tasima_girdi")
+    if not inp:
+        raise RuntimeError("Fonlama analizi için modeli bir kez çalıştırın (Çalıştır > eğri) — bu sonuç eski sürümden.")
+
+    def num(k, default=None):
+        v = (q.get(k) or [None])[0]
+        if v in (None, ""):
+            return default
+        return float(str(v).replace(",", ".").replace("+", ""))
+
+    base = (q.get("taban") or ["tlref"])[0]
+    summary, df = TS.analyze(inp, num("spread"), int(num("ufuk", inp["varsayılan"]["ufuk_gun"])), base,
+                             num("oran"))
+    return {"ozet": summary, "tablo": table(df), "klasor": oz.get("klasor", "")}
+
+
+def takvim() -> dict:
+    from dibs_curve import takvim as T
+
+    s = _settings()
+    from dibs_curve.ayarlar import apply_overrides
+
+    apply_overrides(s.CFG, s.LOOKBACK_DAYS)
+    return {"simdi": T.date_process(dt.datetime.now(), s.CFG, T.get_calendar()), "satirlar": T.read_rows(),
+            "dosya": T.FILE.exists(), "son_calisma": ozet().get("tarih")}
+
+
+def takvim_kaydet(data: dict) -> str:
+    from dibs_curve import takvim as T
+
+    rows = T.write_rows(data.get("satirlar") or [])
+    return f"{len(rows)} tatil günü kaydedildi (tatiller.csv)"
+
+
 def ayarlar_kaydet(data: dict) -> str:
     from dibs_curve.ayarlar import FILE, load, save
 
@@ -409,6 +450,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(olaylar())
             if p == "/api/senaryolar":
                 return self._json(senaryolar())
+            if p == "/api/fonlama":
+                return self._json(fonlama(q))
+            if p == "/api/takvim":
+                return self._json(takvim())
             if p == "/api/is":
                 return self._json(JOB.status(int((q.get("from") or ["0"])[0])))
             return self._json({"hata": "bulunamadı"}, 404)
@@ -440,6 +485,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"mesaj": olaylar_kaydet(data)})
             if p == "/api/senaryolar":
                 return self._json({"mesaj": senaryolar_kaydet(data)})
+            if p == "/api/takvim":
+                return self._json({"mesaj": takvim_kaydet(data)})
             return self._json({"hata": "bulunamadı"}, 404)
         except (ValueError, RuntimeError) as e:
             return self._json({"hata": str(e)}, 400)

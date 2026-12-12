@@ -396,7 +396,7 @@ def choose_source(per_source: dict, sources: list, today) -> tuple:
     for pcs in sources[:-1]:
         r = per_source.get(pcs) or {}
         if np.isfinite(r.get("last", np.nan)) and r.get("upd") == today:
-            return pcs, ("; ".join(skipped) + "; " if skipped else "") + f"{pcs} bugün güncellenmiş"
+            return pcs, ("; ".join(skipped) + "; " if skipped else "") + f"{pcs} {today.strftime('%d.%m')} güncellenmiş"
         if r.get("error"):
             skipped.append(f"{pcs} tanınmadı")
         elif not np.isfinite(r.get("last", np.nan)):
@@ -429,7 +429,8 @@ def last_known(per_source: dict, sources: list) -> tuple:
 
 def fetch_prices_waterfall(client: BloombergClient, isins: list[str], cfg: Config, today=None,
                            extra_fields: tuple = ()) -> pd.DataFrame:
-    """BDP ile bugünün fiyatı, kaynak şelalesiyle (ISL1 -> BGN -> BVAL).
+    """BDP ile fiyat gününün fiyatı, kaynak şelalesiyle (ISL1 -> BGN -> BVAL). today = 'güncel' sayılacak
+    gün (fiyat günü): hafta sonu/tatilde son iş günü — o gün güncellenen kaynak seçilir.
 
     Satır = ISIN. Sütunlar: her kaynak için <K>_güncelleme, <K>_fiyat, <K>_alış, <K>_satış; seçilen
     kaynak, fiyat (PX_LAST; kaynak yayımlamıyorsa PX_MID), alış, satış, hacim, fiyat_tarihi, son bilinen fiyat/tarih/kaynak, neden
@@ -558,8 +559,8 @@ def waterfall_summary(detail: pd.DataFrame, cfg: Config) -> list:
 
         names = ", ".join(f"{lab(r)} ({pd.Timestamp(r.son_bilinen_tarih).strftime('%d.%m') if r.son_bilinen_tarih else '?'})"
                           for r in st.head(12).itertuples())
-        out.append(("UYARI", f"{len(st)} seride bugün güncel fiyat yok (BAYAT): {'/'.join(sources[:-1])} bugün "
-                             f"güncellenmemiş, {sources[-1]} fiyatı da yok.{rng} Bu seriler bugünkü eğriye girmez; "
+        out.append(("UYARI", f"{len(st)} seride fiyat gününde güncel fiyat yok (BAYAT): {'/'.join(sources[:-1])} "
+                             f"o gün güncellenmemiş, {sources[-1]} fiyatı da yok.{rng} Bu seriler bugünkü eğriye girmez; "
                              f"model adil fiyatlarını eğri + spread geçmişinden hesaplar (dibs_egri raporu, "
                              f"LikitOlmayan sayfası). Seriler: {names}{' ...' if len(st) > 12 else ''}"))
     no = detail[detail["kaynak"] == NONE]
@@ -639,3 +640,29 @@ def fetch_anchor_history(client: BloombergClient, start, end, cfg: Config) -> pd
         return pd.DataFrame(columns=["date", "rate"])
     return pd.DataFrame({"date": pd.to_datetime(raw["date"]).dt.normalize(),
                          "rate": pd.to_numeric(raw[cfg.anchor_field], errors="coerce")})
+
+
+def annotate_yield_quotes(detail: pd.DataFrame, static: pd.DataFrame, valor, cfg: Config) -> pd.DataFrame:
+    """Kuponsuz senetlerde kaynağın fiyat yerine basit faiz verdiği satırları işaretler; modelin kullandığı
+    fiyatı (100/(1+faiz×gün/365)) ayrı sütuna yazar. Excel kontrolü ham PX_LAST'la yapılır."""
+    from .data import looks_like_yield, simple_yield_to_price
+
+    d = detail.copy()
+    st = static.set_index("isin")
+    days = []
+    zero = []
+    for i in d["isin"]:
+        if i in st.index:
+            r = st.loc[i]
+            days.append((pd.Timestamp(r["maturity"]) - pd.Timestamp(valor)).days)
+            zero.append(str(r.get("kind", "")).upper() == "ZERO" or float(r.get("coupon") or 0) == 0.0)
+        else:
+            days.append(float("nan"))
+            zero.append(False)
+    days = pd.Series(days, index=d.index, dtype=float)
+    zero = pd.Series(zero, index=d.index)
+    m = zero & pd.Series(looks_like_yield(d["fiyat"].values, days.values, cfg), index=d.index)
+    d["kotasyon"] = ["basit faiz" if x else "fiyat" for x in m]
+    d["modelin_fiyatı"] = d["fiyat"].where(~m, simple_yield_to_price(d["fiyat"].values, days.values))
+    return d
+

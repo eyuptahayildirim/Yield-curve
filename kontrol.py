@@ -36,7 +36,7 @@ sys.path.insert(0, str(ROOT))
 
 CHECK_FIELDS = ["NAME", "CPN", "CPN_FREQ", "CPN_TYP", "MATURITY", "ISSUE_DT", "AMT_OUTSTANDING",
                 "INFLATION_LINKED_INDICATOR", "FLOATER"]
-PRICE_EXTRA = ("YLD_YTM_MID", "INT_ACC", "SETTLE_DT")  # seçilen kaynaktan (fiyatla tutarlı olsun diye)
+PRICE_EXTRA = ("YLD_YTM_MID", "INT_ACC", "SETTLE_DT", "NXT_CPN_DT")  # seçilen kaynaktan (fiyatla tutarlı olsun diye)
 MAX_LAST_SOURCE_SHARE = 0.5  # serilerin yarısından fazlası sonuncu kaynaktan (BVAL) geliyorsa uyar
 
 # eşikler
@@ -125,15 +125,16 @@ def _date(x):
         return None
 
 
-def series_checks(rep: Report, rows: list[dict], cfg, today, with_bbg: bool):
-    """rows: her ISIN için sözlük (static + fiyat + varsa Bloomberg hesapları)."""
+def series_checks(rep: Report, rows: list[dict], cfg, today, with_bbg: bool, valor=None):
+    """rows: her ISIN için sözlük (static + fiyat + varsa Bloomberg hesapları). today: fiyat günü;
+    valor: modelin valörü (hafta sonu: sonraki ilk iş günü)."""
     import numpy as np
     import pandas as pd
 
     from dibs_curve.bonds import Bond, yield_from_price
     from dibs_curve.data import settle_date
 
-    our_settle = settle_date(today, cfg.settle_lag_days)
+    our_settle = pd.Timestamp(valor) if valor is not None else settle_date(today, cfg.settle_lag_days)
     out = []
     bbg_settles = []
     for r in rows:
@@ -169,6 +170,16 @@ def series_checks(rep: Report, rows: list[dict], cfg, today, with_bbg: bool):
             flag("UYARI", "kuponsuz görünüyor ama kupon > 0")
 
         bid, ask, last = _num(r.get("bid")), _num(r.get("ask")), _num(r.get("last"))
+        if kind == "ZERO" and mat is not None and mat > our_settle and np.isfinite(last):
+            from dibs_curve.data import looks_like_yield, simple_yield_to_price
+
+            days = (mat - our_settle).days
+            if bool(looks_like_yield(np.array([last]), np.array([days]), cfg)[0]):
+                notes.append(f"kaynak fiyat yerine basit faiz veriyor (%{last:.2f}) — model fiyata çevirir")
+                rec["ham_son"] = last
+                cv = [float(simple_yield_to_price(x, days)) if np.isfinite(x) else x for x in (bid, ask, last)]
+                bid, ask = (min(cv[0], cv[1]), max(cv[0], cv[1])) if np.isfinite(cv[0]) and np.isfinite(cv[1]) else (cv[0], cv[1])
+                last = cv[2]
         rec.update({"alış": bid, "satış": ask, "son": last})
         two = np.isfinite(bid) and np.isfinite(ask)
         if two and bid > ask:
@@ -210,6 +221,12 @@ def series_checks(rep: Report, rows: list[dict], cfg, today, with_bbg: bool):
                     rec.update({"BBG_işlemiş_faiz": bacc, "BBG_getiri_%": by})
                     if np.isfinite(bacc) and abs(bacc - acc) > ACCRUED_TOL:
                         flag("UYARI", f"işlemiş faiz farklı (model {acc:.4f}, BBG {bacc:.4f}) — kupon takvimi?")
+                    pc_, nc_ = b.prev_next_coupon(settle)
+                    bnc = _date(r.get("bbg_next_cpn"))
+                    if kind == "FIXED" and bnc is not None:
+                        rec.update({"sonraki_kupon_model": nc_.date(), "sonraki_kupon_BBG": bnc.date()})
+                        if bnc != nc_:
+                            flag("UYARI", f"sonraki kupon tarihi farklı (model {nc_.date()}, BBG {bnc.date()})")
                     if np.isfinite(by):
                         rec["getiri_farkı_bp"] = (y * 100 - by) * 100
         rec.update({"durum": level, "notlar": "; ".join(notes)})
@@ -235,14 +252,23 @@ def series_checks(rep: Report, rows: list[dict], cfg, today, with_bbg: bool):
                 df.loc[i, "durum"] = "UYARI"
     # valör
     if with_bbg and bbg_settles:
+        from dibs_curve.takvim import fmt
+
         common = pd.Series(bbg_settles).mode().iloc[0]
         if common != our_settle:
-            lag = int(np.busday_count(today.date(), common.date()))
             rep.add("UYARI", "valör",
-                    f"Bloomberg valörü {common.date()}, model valörü {our_settle.date()}. settings.py'de "
-                    f"settle_lag_days={lag} yapın; yoksa işlemiş faiz ve kısa vadeli getiriler kayar.")
+                    f"Bloomberg valörü {fmt(common)}, model valörü {fmt(our_settle)} (Türkiye takvimi, tatiller.csv). "
+                    f"Bloomberg'in kuralı doğruysa panel > Ayarlar > Valör gecikmesi; tatil eksikse panel > Takvim. "
+                    f"Fark kısa vadeli bonoların getirisini kaydırır.")
         else:
-            rep.add("OK", "valör", f"model ve Bloomberg aynı valörü kullanıyor ({common.date()})")
+            rep.add("OK", "valör", f"model ve Bloomberg aynı valörü kullanıyor ({fmt(common)})")
+    if with_bbg and "sonraki_kupon_BBG" in df:
+        m = df["sonraki_kupon_BBG"].notna()
+        n_diff = int((m & (df["sonraki_kupon_BBG"] != df["sonraki_kupon_model"])).sum())
+        if m.sum():
+            rep.add("UYARI" if n_diff else "OK", "kupon takvimi",
+                    f"{n_diff}/{int(m.sum())} kuponlu seride sonraki kupon tarihi Bloomberg'den farklı — Seri_Kontrol"
+                    if n_diff else f"{int(m.sum())} kuponlu serinin hepsinde kupon tarihleri Bloomberg'le aynı (182 gün)")
     for lv, word in (("HATA", "hata"), ("UYARI", "uyarı")):
         n = int((df["durum"] == lv).sum()) if len(df) else 0
         if n:
@@ -267,7 +293,7 @@ def coverage_table(quotes, today, isins=None):
     return cov.sort_values("iki_yönlü_gün")
 
 
-def curve_fit_check(rep: Report, static, quotes_day, anchor_pct, cfg, today):
+def curve_fit_check(rep: Report, static, quotes_day, anchor_pct, cfg, today, settle=None):
     import numpy as np
     import pandas as pd
 
@@ -279,7 +305,7 @@ def curve_fit_check(rep: Report, static, quotes_day, anchor_pct, cfg, today):
     bonds = make_bonds(static, cfg)
     vol = quotes_day.set_index("isin")["volume"] if "volume" in quotes_day else pd.Series(dtype=float)
     bench = _bench_from_vol(vol, bonds, today, cfg)
-    snap = build_snapshot(bonds, quotes_day, today, cfg, bench, anchor_pct)
+    snap = build_snapshot(bonds, quotes_day, today, cfg, bench, anchor_pct, settle=settle)
     n = int(snap.has_quote.sum())
     if n < 6:
         rep.add("UYARI", "eğri", f"eğri için yeterli kotasyon yok ({n} seri; en az 6 gerekli)")
@@ -308,7 +334,7 @@ def curve_fit_check(rep: Report, static, quotes_day, anchor_pct, cfg, today):
 
 
 # ====================================================================== Bloomberg modu
-def run_bloomberg(rep: Report, today):
+def run_bloomberg(rep: Report, today, valor=None):
     import pandas as pd
 
     from dibs_curve.bbg import BloombergClient, _classify, fetch_prices_waterfall, fetch_quotes_history
@@ -374,7 +400,7 @@ def run_bloomberg(rep: Report, today):
         else:
             rep.add("OK", "kimlik", f"hepsi tanındı ({CFG.static_source})")
 
-        section("3) Bugünün fiyatları: kaynak şelalesi")
+        section("3) Fiyat gününün fiyatları: kaynak şelalesi")
         good_isins = [i for i in isins if i not in errs]
         detail = fetch_prices_waterfall(client, good_isins, CFG, today, extra_fields=PRICE_EXTRA)
         out["Fiyat_Kaynagi"] = detail
@@ -426,7 +452,7 @@ def run_bloomberg(rep: Report, today):
                 "coupon": r.get("CPN"), "freq": r.get("CPN_FREQ"), "maturity": r.get("MATURITY"),
                 "issue_date": r.get("ISSUE_DT"), "bid": d.get("alış"), "ask": d.get("satış"),
                 "last": d.get("fiyat"), "volume": d.get("hacim"), "bbg_yield": d.get("YLD_YTM_MID"),
-                "bbg_accrued": d.get("INT_ACC"), "bbg_settle": d.get("SETTLE_DT"),
+                "bbg_accrued": d.get("INT_ACC"), "bbg_settle": d.get("SETTLE_DT"), "bbg_next_cpn": d.get("NXT_CPN_DT"),
                 "last_update": d.get("fiyat_tarihi"), "source": d.get("kaynak"),
                 "stale_px": d.get("son_bilinen_fiyat") if d.get("kaynak") == STALE else None,
                 "stale_date": d.get("son_bilinen_tarih") if d.get("kaynak") == STALE else None,
@@ -436,7 +462,7 @@ def run_bloomberg(rep: Report, today):
         rep.add("BİLGİ", "türler", ", ".join(f"{k}: {v}" for k, v in kinds.items()))
 
         section("4) Seri kontrolü (Bloomberg hesaplarıyla karşılaştırma)")
-        out["Seri_Kontrol"] = series_checks(rep, rows, CFG, today, with_bbg=True)
+        out["Seri_Kontrol"] = series_checks(rep, rows, CFG, today, with_bbg=True, valor=valor)
 
         section("5) Çıpa (TLREF)")
         anchor_pct = None
@@ -478,7 +504,7 @@ def run_bloomberg(rep: Report, today):
                            "ask": [_num(x["ask"]) for x in rows if not x["error"]],
                            "last": [_num(x["last"]) for x in rows if not x["error"]],
                            "volume": [_num(x["volume"]) for x in rows if not x["error"]]})
-        out["Eğri_Uyumu"] = curve_fit_check(rep, static, qd, anchor_pct, CFG, today)
+        out["Eğri_Uyumu"] = curve_fit_check(rep, static, qd, anchor_pct, CFG, today, settle=valor)
     finally:
         client.close()
     return out
@@ -548,8 +574,25 @@ def main() -> int:
         return 1
     import pandas as pd
 
-    today = pd.Timestamp(dt.date.today())
-    sheets = run_csv(rep, Path(args.csv)) if args.csv else run_bloomberg(rep, today)
+    from dibs_curve.takvim import date_process
+
+    try:
+        from dibs_curve.ayarlar import apply_overrides
+        from settings import CFG as _CFG
+
+        apply_overrides(_CFG)
+    except Exception:
+        _CFG = None
+    tp = date_process(dt.datetime.now(), _CFG)
+    section("Tarih süreci")
+    rep.add("BİLGİ", "tarih", f"çalıştırma {tp['çalıştırma_metin']} ({tp['çalıştırma_günü']}) -> fiyat günü "
+                              f"{tp['fiyat_günü_metin']} -> valör {tp['valör_metin']}")
+    for n in tp["notlar"]:
+        rep.add("BİLGİ", "tarih", n)
+    for n in tp["uyarılar"]:
+        rep.add("UYARI", "takvim", n)
+    today = pd.Timestamp(tp["fiyat_günü"])
+    sheets = run_csv(rep, Path(args.csv)) if args.csv else run_bloomberg(rep, today, pd.Timestamp(tp["valör"]))
 
     section("Özet")
     h, w = rep.count("HATA"), rep.count("UYARI")
