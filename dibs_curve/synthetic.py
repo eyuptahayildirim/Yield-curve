@@ -10,6 +10,7 @@ import pandas as pd
 
 from .bonds import Bond, price_from_yield, yield_from_price
 from .config import Config
+from .data import settle_date
 
 
 class _GridCurve:
@@ -165,7 +166,8 @@ def make_synthetic(asof="2026-12-09", n_days=230, seed=7, cfg: Config | None = N
                 continue
             if (b.maturity - d).days < cfg.min_days_to_maturity:
                 continue
-            t, a, acc = b.cashflows(d)
+            # fiyat valörden kurulur (model de öyle değerler): T+1'de ertesi iş günü
+            t, a, acc = b.cashflows(settle_date(d, cfg.settle_lag_days))
             y0 = yield_from_price(t, a, float(np.sum(a * c.df(t))))
             s_true = mu[b.isin] + x[b.isin] + event_component(b.isin, d)
             if regime_date is not None and d >= regime_date and b.kind == "ZERO" and tiers[b.isin] == 3:

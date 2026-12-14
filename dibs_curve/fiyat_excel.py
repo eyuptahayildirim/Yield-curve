@@ -9,7 +9,7 @@ Formüller dosyaya İngilizce adlarla ve virgülle yazılır (Excel dosya biçim
 Excel açınca kendisi EĞER, BUGÜN, İŞGÜNÜ ve noktalı virgül olarak gösterir.
 
 "Güncel" sayılan gün B1'deki fiyat günüdür: bugün iş günüyse bugün, hafta sonu/tatilde son iş günü
-(=İŞGÜNÜ(BUGÜN()+1;-1;Tatiller)). D1 valör: bugün ya da sonraki ilk iş günü (+ valör gecikmesi).
+(=İŞGÜNÜ(BUGÜN()+1;-1;Tatiller)). D1 valör: fiyat günü + valör gecikmesi (T+1), en erken sonraki ilk iş günü.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import pandas as pd
 
 from .config import Config, fill_template
 
-LAYOUT_VERSION = "dibs-fiyat-kontrol-v4"  # dosya özelliklerinde (keywords); şablon düzeni değişince artar
+LAYOUT_VERSION = "dibs-fiyat-kontrol-v5"  # dosya özelliklerinde (keywords); şablon düzeni değişince artar
 
 PRICE_FMT = "0.000"
 DATE_FMT = "DD.MM.YYYY"
@@ -108,7 +108,7 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
     ws["B1"] = f"=WORKDAY(TODAY()+1,-1,{H})"
     ws["B1"].number_format = DATE_FMT
     ws["C1"], ws["C1"].font = "Valör", bold
-    ws["D1"] = f"=WORKDAY(TODAY()-1,{1 + lag},{H})"
+    ws["D1"] = f"=MAX(WORKDAY(TODAY()-1,1,{H}),WORKDAY(B1,{lag},{H}))"  # fiyat günü + T+lag, en erken ilk iş günü
     ws["D1"].number_format = DATE_FMT
     ws["E1"] = (f"Kural: {rule}. Fiyat günü (B1) = bugün iş günüyse bugün, hafta sonu/tatilde son iş günü; "
                 f"LAST_UPDATE_DT bu günse kaynak güncel, eskiyse sonraki kaynağa geçilir. Fiyat = seçilen "
@@ -303,7 +303,7 @@ def write_price_check(path, isins: list, cfg: Config, detail: pd.DataFrame | Non
         f"Kural (Python ile aynı): {rule}.",
         "Bir kaynak 'güncel' sayılır: LAST_UPDATE_DT = fiyat günü (B1) ve fiyatı dolu. Fiyat günü bugün iş",
         "günüyse bugün; cumartesi/pazar ya da tatilde son iş günü (hafta sonu çalışırken fiyatlar cumadan kalır).",
-        "D1 valör: bugün ya da sonraki ilk iş günü (cumartesi/pazar -> pazartesi; pazartesi tatilse salı).",
+        "D1 valör: fiyat günü + valör gecikmesi iş günü (T+1: pazartesi -> salı; cumartesi/pazar -> pazartesi; pazartesi tatilse salı).",
         "Fiyat = PX_LAST; kaynak PX_LAST yayımlamıyorsa (bazı kaynaklar yalnızca alış/orta/satış verir) PX_MID.",
         f"Hiçbiri fiyat gününde güncellenmemişse {sources[-1]} alınır (tarihine bakılmaz).",
         "Bonolarda bazı kaynaklar (ör. ISL1) fiyat yerine basit faiz verir (34,00 = %34). Python bunu tanıyıp",

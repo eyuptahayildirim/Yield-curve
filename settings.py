@@ -21,7 +21,7 @@ CFG = Config(
     price_field="last",  # modelin fiyatı: seçilen kaynağın PX_LAST'ı ("mid" = alış-satış ortası)
     # Gecelik çıpa: TLREF (BIST TLREF endeksi), PX_LAST yüzde olarak
     anchor_ticker="BISTTREF Index",
-    settle_lag_days=0,  # T+0: valör = fiyat günü; hafta sonu/tatilde çalıştırınca sonraki ilk iş günü
+    settle_lag_days=1,  # T+1: valör = fiyat günü + 1 iş günü (pazartesi -> salı; cumartesi/cuma fiyatı -> pazartesi)
     # Gösterge tahviller (ISIN): 2 yıl, 5 yıl, 10 yıl. Boş liste = hacme göre otomatik (1 yıldan uzunlar)
     benchmark_isins=["TRT130928T38", "TRT160431T35", "TRT050935T13"],
     signal_source="pc",

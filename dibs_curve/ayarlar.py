@@ -21,7 +21,7 @@ FIELDS = [
     ("lookback_days", "Geçmiş (iş günü)", "int", "Eğri",
      "z-skor, spread geçmişi ve backtest için kaç iş günü geriye gidilsin."),
     ("settle_lag_days", "Valör gecikmesi (iş günü)", "int", "Eğri",
-     "0 = T+0: valör fiyat günü; hafta sonu/tatilde çalıştırınca sonraki ilk iş günü (Türkiye takvimi, Takvim sayfası)."),
+     "Valör = fiyat günü + bu kadar iş günü. 1 = T+1 (pazartesi → salı; hafta sonu, cuma fiyatıyla → pazartesi); 0 = T+0. Türkiye takvimi (Takvim sayfası)."),
     ("lam_anchor", "TLREF çıpa ağırlığı", "float", "Eğri",
      "Büyüdükçe ilk segment TLREF'e daha sıkı bağlanır. TLREF koridor üstünü izlerken küçük tutun (0,0001)."),
     ("policy_rate_pct", "Politika faizi (%)", "float", "Eğri",

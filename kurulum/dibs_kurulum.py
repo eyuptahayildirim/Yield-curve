@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""DİBS getiri eğrisi — TEK DOSYALIK KURULUM  (sürüm 0.7.0, üretim 2026-12-14)
+"""DİBS getiri eğrisi — TEK DOSYALIK KURULUM  (sürüm 0.7.1, üretim 2026-12-14)
 
 Çalıştırma
     Windows + Anaconda: yanındaki Kurulumu_Baslat.bat dosyasına çift tıklayın (Anaconda'yı
@@ -41,7 +41,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 BUILT = "2026-12-14"
 PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
 # Önceki sürümlerin bu dosyalarının özetleri: sizinki bunlardan biriyle aynıysa (hiç
@@ -330,7 +330,7 @@ FILES['README.md'] = (
     '   - `anchor_ticker` — gecelik çıpa, varsayılan `"BISTTREF Index"` (BIST TLREF).\n'
     "   - `excel_sec_template` — fiyat kontrol Excel'indeki BDP kimlik kalıbı, varsayılan da\n"
     '     `"{id}@{pcs} Corp"`. Excel\'de B2 hücresinden de değiştirilebilir.\n'
-    '   - `settle_lag_days` — valör gecikmesi (T+0 = 0). Valör Türkiye takvimiyle hesaplanır (bölüm 4c);\n'
+    '   - `settle_lag_days` — valör gecikmesi, varsayılan 1 (T+1; T+0 için 0). Valör Türkiye takvimiyle hesaplanır (bölüm 4c);\n'
     "     `5_Kontrol.bat` Bloomberg'in valörüyle aynı değilse söyler.\n"
     '3. **`5_Kontrol.bat`** çalıştırın. `HATA` satırı kalmayana kadar düzeltin (bölüm 5).\n'
     '\n'
@@ -497,19 +497,25 @@ FILES['README.md'] = (
     '\n'
     '## 4c. Tarih süreci: fiyat günü ve valör (Türkiye takvimi)\n'
     '\n'
-    '| Çalıştırma | Fiyat günü | Valör |\n'
+    'Valör = fiyat günü + 1 iş günü (T+1, varsayılan; Ayarlar → Valör gecikmesi), en erken çalıştırmadan\n'
+    'sonraki ilk iş günü:\n'
+    '\n'
+    '| Çalıştırma | Fiyat günü | Valör (T+1) |\n'
     '|---|---|---|\n'
-    '| İş günü (ör. cuma akşamı) | o gün | o gün (T+0) |\n'
+    '| Pazartesi (iş günü) | pazartesi | salı |\n'
+    '| Cuma akşamı | cuma | pazartesi |\n'
     '| Cumartesi / pazar | cuma (son iş günü) | pazartesi |\n'
     '| Pazartesi tatilse, hafta sonu | cuma | salı |\n'
     '| Bayram tatilinde | tatilden önceki son iş günü | tatilden sonraki ilk iş günü |\n'
+    '\n'
+    'T+0 kullanılırsa (gecikme 0) iş günü valörü o gün, hafta sonu pazartesidir.\n'
     '\n'
     "- Kaynak şelalesi `LAST_UPDATE_DT`'yi fiyat gününe göre değerlendirir; hafta sonu ISL1 cuma güncellendiyse\n"
     "  ISL1 seçilir (önceden hafta sonu her şey BVAL'a düşüyordu).\n"
     '- Model bugünkü fotoğrafı fiyat gününün fiyatları ve valörle kurar. Kısa vadeli bonoların getirisi\n'
     '  valöre çok duyarlıdır (60 günlük bonoda 1 günlük valör farkı ≈ 70 bp).\n'
-    '- Geçmişte her fiyat günü için valör o gündür (+ valör gecikmesi); tatil günlerine düşen Bloomberg\n'
-    '  satırları geçmişten çıkarılır.\n'
+    "- Geçmişte her fiyat günü için valör o gün + valör gecikmesidir (T+1'de ertesi iş günü); tatil günlerine\n"
+    '  düşen Bloomberg satırları geçmişten çıkarılır.\n'
     "- Tatiller kurulum klasöründeki `tatiller.csv`'den okunur (panel → **Takvim ve valör**). Dosya yoksa\n"
     '  yerleşik liste kullanılır: 2024–2027 resmi tatilleri, dini bayramlar Diyanet takvimine göre.\n'
     '  2028 bayramlarını Diyanet takvimi yayımlanınca ekleyin; panel listenin bittiğini uyarır. Arife ve\n'
@@ -799,6 +805,8 @@ FILES['README.md'] = (
     '  −604 (std 36) / −171 (std 43) bp (doğrusu ≈ −600 / −170).\n'
     '- **0.7.0 bono primi:** prim yokken statik bir-dışarıda hatası 13,7 bp (0.6.0: 13,8); sentetik bonolara\n'
     '  −50 bp prim eklenince model −48 bp buluyor.\n'
+    '- **0.7.1 T+1 valör:** sentetik piyasa da T+1 valörle fiyatlanıyor; bir-dışarıda hatası Kalman 6,7 bp,\n'
+    '  statik 14,3 bp; baz testi −607 / −165 bp.\n'
     '- **Eğri tahmini (geri test):** sentetik piyasada hiçbir model rastgele yürüyüşü belirgin geçemiyor: vadeli\n'
     '  model 5 ve 20 günde %2 (eşiğin altında; yön isabeti %62–68), ortalamaya dönüş 60 günde %5. Yani çoğu ufukta\n'
     '  "görüş yok" seçiliyor — tasarım gereği. Gerçek veride sonucu `Tahmin_GeriTest` gösterecek.\n'
@@ -1062,7 +1070,7 @@ FILES['demo_synthetic.py'] = (
 
 FILES['dibs_curve/__init__.py'] = (
     '"""DİBS getiri eğrisi — trading odaklı, iki katmanlı model."""\n'
-    '__version__ = "0.7.0"\n'
+    '__version__ = "0.7.1"\n'
 )
 
 FILES['dibs_curve/analytics.py'] = (
@@ -1479,7 +1487,7 @@ FILES['dibs_curve/ayarlar.py'] = (
     '    ("lookback_days", "Geçmiş (iş günü)", "int", "Eğri",\n'
     '     "z-skor, spread geçmişi ve backtest için kaç iş günü geriye gidilsin."),\n'
     '    ("settle_lag_days", "Valör gecikmesi (iş günü)", "int", "Eğri",\n'
-    '     "0 = T+0: valör fiyat günü; hafta sonu/tatilde çalıştırınca sonraki ilk iş günü (Türkiye takvimi, Takvim sayfası)."),\n'
+    '     "Valör = fiyat günü + bu kadar iş günü. 1 = T+1 (pazartesi → salı; hafta sonu, cuma fiyatıyla → pazartesi); 0 = T+0. Türkiye takvimi (Takvim sayfası)."),\n'
     '    ("lam_anchor", "TLREF çıpa ağırlığı", "float", "Eğri",\n'
     '     "Büyüdükçe ilk segment TLREF\'e daha sıkı bağlanır. TLREF koridor üstünü izlerken küçük tutun (0,0001)."),\n'
     '    ("policy_rate_pct", "Politika faizi (%)", "float", "Eğri",\n'
@@ -2779,7 +2787,7 @@ FILES['dibs_curve/config.py'] = (
     '    resid_clip_bp: float = 1000.0  # spread geçmişinde bundan büyük sapmalar veri hatası sayılır\n'
     '    # Valör: fiyat günü (hafta sonu/tatilde çalıştırma gününden sonraki ilk iş günü) + bu kadar iş günü.\n'
     '    # Türkiye takvimi (tatiller.csv) kullanılır: cumartesi/pazar -> pazartesi, pazartesi tatilse salı.\n'
-    '    settle_lag_days: int = 0  # T+0 = 0, T+1 = 1 (iş günü)\n'
+    '    settle_lag_days: int = 1  # valör = fiyat günü + bu kadar iş günü (T+1 = 1, T+0 = 0)\n'
     '\n'
     '    # ---------------------------------------------------------------- kotasyon kalitesi / ağırlık\n'
     '    max_ba_bp_good: float = 40.0  # alış-satış makası bundan genişse "iyi kotasyon" sayılmaz\n'
@@ -3806,7 +3814,7 @@ FILES['dibs_curve/fiyat_excel.py'] = (
     'Excel açınca kendisi EĞER, BUGÜN, İŞGÜNÜ ve noktalı virgül olarak gösterir.\n'
     '\n'
     '"Güncel" sayılan gün B1\'deki fiyat günüdür: bugün iş günüyse bugün, hafta sonu/tatilde son iş günü\n'
-    '(=İŞGÜNÜ(BUGÜN()+1;-1;Tatiller)). D1 valör: bugün ya da sonraki ilk iş günü (+ valör gecikmesi).\n'
+    '(=İŞGÜNÜ(BUGÜN()+1;-1;Tatiller)). D1 valör: fiyat günü + valör gecikmesi (T+1), en erken sonraki ilk iş günü.\n'
     '"""\n'
     'from __future__ import annotations\n'
     '\n'
@@ -3819,7 +3827,7 @@ FILES['dibs_curve/fiyat_excel.py'] = (
     '\n'
     'from .config import Config, fill_template\n'
     '\n'
-    'LAYOUT_VERSION = "dibs-fiyat-kontrol-v4"  # dosya özelliklerinde (keywords); şablon düzeni değişince artar\n'
+    'LAYOUT_VERSION = "dibs-fiyat-kontrol-v5"  # dosya özelliklerinde (keywords); şablon düzeni değişince artar\n'
     '\n'
     'PRICE_FMT = "0.000"\n'
     'DATE_FMT = "DD.MM.YYYY"\n'
@@ -3905,7 +3913,7 @@ FILES['dibs_curve/fiyat_excel.py'] = (
     '    ws["B1"] = f"=WORKDAY(TODAY()+1,-1,{H})"\n'
     '    ws["B1"].number_format = DATE_FMT\n'
     '    ws["C1"], ws["C1"].font = "Valör", bold\n'
-    '    ws["D1"] = f"=WORKDAY(TODAY()-1,{1 + lag},{H})"\n'
+    '    ws["D1"] = f"=MAX(WORKDAY(TODAY()-1,1,{H}),WORKDAY(B1,{lag},{H}))"  # fiyat günü + T+lag, en erken ilk iş günü\n'
     '    ws["D1"].number_format = DATE_FMT\n'
     '    ws["E1"] = (f"Kural: {rule}. Fiyat günü (B1) = bugün iş günüyse bugün, hafta sonu/tatilde son iş günü; "\n'
     '                f"LAST_UPDATE_DT bu günse kaynak güncel, eskiyse sonraki kaynağa geçilir. Fiyat = seçilen "\n'
@@ -4100,7 +4108,7 @@ FILES['dibs_curve/fiyat_excel.py'] = (
     '        f"Kural (Python ile aynı): {rule}.",\n'
     '        "Bir kaynak \'güncel\' sayılır: LAST_UPDATE_DT = fiyat günü (B1) ve fiyatı dolu. Fiyat günü bugün iş",\n'
     '        "günüyse bugün; cumartesi/pazar ya da tatilde son iş günü (hafta sonu çalışırken fiyatlar cumadan kalır).",\n'
-    '        "D1 valör: bugün ya da sonraki ilk iş günü (cumartesi/pazar -> pazartesi; pazartesi tatilse salı).",\n'
+    '        "D1 valör: fiyat günü + valör gecikmesi iş günü (T+1: pazartesi -> salı; cumartesi/pazar -> pazartesi; pazartesi tatilse salı).",\n'
     '        "Fiyat = PX_LAST; kaynak PX_LAST yayımlamıyorsa (bazı kaynaklar yalnızca alış/orta/satış verir) PX_MID.",\n'
     '        f"Hiçbiri fiyat gününde güncellenmemişse {sources[-1]} alınır (tarihine bakılmaz).",\n'
     '        "Bonolarda bazı kaynaklar (ör. ISL1) fiyat yerine basit faiz verir (34,00 = %34). Python bunu tanıyıp",\n'
@@ -6080,6 +6088,7 @@ FILES['dibs_curve/synthetic.py'] = (
     '\n'
     'from .bonds import Bond, price_from_yield, yield_from_price\n'
     'from .config import Config\n'
+    'from .data import settle_date\n'
     '\n'
     '\n'
     'class _GridCurve:\n'
@@ -6235,7 +6244,8 @@ FILES['dibs_curve/synthetic.py'] = (
     '                continue\n'
     '            if (b.maturity - d).days < cfg.min_days_to_maturity:\n'
     '                continue\n'
-    '            t, a, acc = b.cashflows(d)\n'
+    "            # fiyat valörden kurulur (model de öyle değerler): T+1'de ertesi iş günü\n"
+    '            t, a, acc = b.cashflows(settle_date(d, cfg.settle_lag_days))\n'
     '            y0 = yield_from_price(t, a, float(np.sum(a * c.df(t))))\n'
     '            s_true = mu[b.isin] + x[b.isin] + event_component(b.isin, d)\n'
     '            if regime_date is not None and d >= regime_date and b.kind == "ZERO" and tiers[b.isin] == 3:\n'
@@ -6651,9 +6661,10 @@ FILES['dibs_curve/takvim.py'] = (
     'Kural (DİBS trader pratiği):\n'
     '* Fiyat günü = çalıştırma günü ya da ondan önceki son iş günü. Hafta sonu/tatilde çalıştırınca\n'
     '  fiyatlar son iş gününden kalır; kaynak şelalesindeki "LAST_UPDATE_DT güncel mi" kontrolü bu güne göre yapılır.\n'
-    '* Valör = çalıştırma günü ya da sonraki ilk iş günü (+ settle_lag_days iş günü). Cumartesi/pazar\n'
-    '  çalıştırınca valör pazartesi; pazartesi tatilse salı.\n'
-    '* Geçmişte her fiyat günü d için valör = d (+ settle_lag_days iş günü).\n'
+    '* Valör = fiyat günü + settle_lag_days iş günü (T+1 varsayılan), en erken çalıştırmadan sonraki ilk iş\n'
+    '  günü. T+1: pazartesi çalıştırınca salı; cumartesi/pazar (cuma fiyatı) pazartesi; pazartesi tatilse salı.\n'
+    '  T+0: iş günü o gün; hafta sonu pazartesi.\n'
+    '* Geçmişte her fiyat günü d için valör = d + settle_lag_days iş günü.\n'
     '\n'
     "Tatiller kurulum klasöründeki tatiller.csv'den okunur (panelden düzenlenir). Dosya yoksa aşağıdaki\n"
     'yerleşik liste kullanılır. Yarım günler (arife, 28 Ekim) iş günü sayılır: piyasa öğlene kadar açıktır ve\n'
@@ -6833,7 +6844,9 @@ FILES['dibs_curve/takvim.py'] = (
     '    run_day = now.normalize()\n'
     '    price_day = cal.prev_or_same(run_day)\n'
     '    first_open = cal.next_or_same(run_day)\n'
-    '    valor = cal.add(first_open, lag)\n'
+    '    # valör = fiyat günü + T+lag iş günü; en erken çalıştırmadan sonraki ilk iş günü.\n'
+    '    # T+1: pazartesi -> salı; cumartesi (cuma fiyatı) -> pazartesi. T+0: pazartesi -> pazartesi; cumartesi -> pazartesi.\n'
+    '    valor = max(first_open, cal.add(price_day, lag))\n'
     '    notes = []\n'
     '    if price_day != run_day:\n'
     '        notes.append(f"{fmt(run_day)} {_day_kind(cal, run_day)}: fiyatlar son iş gününden ({fmt(price_day)}) kalır; "\n'
@@ -6848,7 +6861,7 @@ FILES['dibs_curve/takvim.py'] = (
     '        why = "; ".join(skipped)\n'
     '        notes.append(f"Valör ilk iş günü olan {fmt(first_open)}" + (f" — atlanan tatil: {why}" if why else "") + ".")\n'
     '    if lag:\n'
-    '        notes.append(f"Valör gecikmesi T+{lag}: {fmt(valor)}.")\n'
+    '        notes.append(f"Valör T+{lag}: fiyat günü {fmt(price_day)} + {lag} iş günü = {fmt(valor)}.")\n'
     '    ppk_next = None\n'
     '    if cfg is not None:\n'
     '        eff = [pd.Timestamp(x) for x in getattr(cfg, "ppk_dates", [])]\n'
@@ -9549,8 +9562,8 @@ FILES['panel/app.js'] = (
     '  if (T.son_calisma) v.append(dateFlow(T.son_calisma, "Son çalıştırma"));\n'
     '  v.append(card("Kural", null, h("div", { class: "hint", style: "font-size:13.5px;line-height:1.55" },\n'
     '    h("div", {}, h("b", {}, "Fiyat günü: "), "çalıştırma günü iş günüyse o gün; cumartesi, pazar ya da tam gün tatilde son iş günü. Kaynak şelalesi (ISL1 → BGN → BVAL) LAST_UPDATE_DT\'yi bu güne göre değerlendirir; hafta sonu çalışırken fiyatlar cumadan kalır."),\n'
-    '    h("div", {}, h("b", {}, "Valör: "), "çalıştırma günü ya da sonraki ilk iş günü (+ Ayarlar\'daki valör gecikmesi). Cumartesi/pazar → pazartesi; pazartesi tatilse salı. Kısa vadeli bonoların getirisi valöre çok duyarlıdır."),\n'
-    '    h("div", {}, h("b", {}, "Geçmiş: "), "her fiyat günü için valör o gün (T+0). Tatil günlerine düşen Bloomberg satırları geçmişten çıkarılır."),\n'
+    '    h("div", {}, h("b", {}, "Valör: "), "fiyat günü + Ayarlar\'daki valör gecikmesi (T+1: pazartesi → salı), en erken çalıştırmadan sonraki ilk iş günü. Cumartesi/pazar (cuma fiyatı) → pazartesi; pazartesi tatilse salı. Kısa vadeli bonoların getirisi valöre çok duyarlıdır; Bloomberg\'in SETTLE_DT\'si farklıysa çalıştırma uyarır."),\n'
+    '    h("div", {}, h("b", {}, "Geçmiş: "), "her fiyat günü için valör = o gün + valör gecikmesi. Tatil günlerine düşen Bloomberg satırları geçmişten çıkarılır."),\n'
     '    h("div", {}, h("b", {}, "Yarım gün "), "(arife, 28 Ekim) iş günü sayılır; piyasa kapalıysa türünü \'tam\' yapın. Dini bayramları Diyanet takvimi yayımlandıkça ekleyin."))));\n'
     '  const rows = T.satirlar.map((r) => ({ ...r }));\n'
     '  const DAYS = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];\n'
@@ -10309,7 +10322,7 @@ FILES['settings.py'] = (
     '    price_field="last",  # modelin fiyatı: seçilen kaynağın PX_LAST\'ı ("mid" = alış-satış ortası)\n'
     '    # Gecelik çıpa: TLREF (BIST TLREF endeksi), PX_LAST yüzde olarak\n'
     '    anchor_ticker="BISTTREF Index",\n'
-    '    settle_lag_days=0,  # T+0: valör = fiyat günü; hafta sonu/tatilde çalıştırınca sonraki ilk iş günü\n'
+    '    settle_lag_days=1,  # T+1: valör = fiyat günü + 1 iş günü (pazartesi -> salı; cumartesi/cuma fiyatı -> pazartesi)\n'
     '    # Gösterge tahviller (ISIN): 2 yıl, 5 yıl, 10 yıl. Boş liste = hacme göre otomatik (1 yıldan uzunlar)\n'
     '    benchmark_isins=["TRT130928T38", "TRT160431T35", "TRT050935T13"],\n'
     '    signal_source="pc",\n'

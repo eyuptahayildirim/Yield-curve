@@ -3,9 +3,10 @@
 Kural (DİBS trader pratiği):
 * Fiyat günü = çalıştırma günü ya da ondan önceki son iş günü. Hafta sonu/tatilde çalıştırınca
   fiyatlar son iş gününden kalır; kaynak şelalesindeki "LAST_UPDATE_DT güncel mi" kontrolü bu güne göre yapılır.
-* Valör = çalıştırma günü ya da sonraki ilk iş günü (+ settle_lag_days iş günü). Cumartesi/pazar
-  çalıştırınca valör pazartesi; pazartesi tatilse salı.
-* Geçmişte her fiyat günü d için valör = d (+ settle_lag_days iş günü).
+* Valör = fiyat günü + settle_lag_days iş günü (T+1 varsayılan), en erken çalıştırmadan sonraki ilk iş
+  günü. T+1: pazartesi çalıştırınca salı; cumartesi/pazar (cuma fiyatı) pazartesi; pazartesi tatilse salı.
+  T+0: iş günü o gün; hafta sonu pazartesi.
+* Geçmişte her fiyat günü d için valör = d + settle_lag_days iş günü.
 
 Tatiller kurulum klasöründeki tatiller.csv'den okunur (panelden düzenlenir). Dosya yoksa aşağıdaki
 yerleşik liste kullanılır. Yarım günler (arife, 28 Ekim) iş günü sayılır: piyasa öğlene kadar açıktır ve
@@ -185,7 +186,9 @@ def date_process(now=None, cfg=None, cal: TrCalendar | None = None) -> dict:
     run_day = now.normalize()
     price_day = cal.prev_or_same(run_day)
     first_open = cal.next_or_same(run_day)
-    valor = cal.add(first_open, lag)
+    # valör = fiyat günü + T+lag iş günü; en erken çalıştırmadan sonraki ilk iş günü.
+    # T+1: pazartesi -> salı; cumartesi (cuma fiyatı) -> pazartesi. T+0: pazartesi -> pazartesi; cumartesi -> pazartesi.
+    valor = max(first_open, cal.add(price_day, lag))
     notes = []
     if price_day != run_day:
         notes.append(f"{fmt(run_day)} {_day_kind(cal, run_day)}: fiyatlar son iş gününden ({fmt(price_day)}) kalır; "
@@ -200,7 +203,7 @@ def date_process(now=None, cfg=None, cal: TrCalendar | None = None) -> dict:
         why = "; ".join(skipped)
         notes.append(f"Valör ilk iş günü olan {fmt(first_open)}" + (f" — atlanan tatil: {why}" if why else "") + ".")
     if lag:
-        notes.append(f"Valör gecikmesi T+{lag}: {fmt(valor)}.")
+        notes.append(f"Valör T+{lag}: fiyat günü {fmt(price_day)} + {lag} iş günü = {fmt(valor)}.")
     ppk_next = None
     if cfg is not None:
         eff = [pd.Timestamp(x) for x in getattr(cfg, "ppk_dates", [])]

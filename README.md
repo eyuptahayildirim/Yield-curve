@@ -108,7 +108,7 @@ değiştirmediğiniz dosyalar yeni sürümle güncellenir).
    - `anchor_ticker` — gecelik çıpa, varsayılan `"BISTTREF Index"` (BIST TLREF).
    - `excel_sec_template` — fiyat kontrol Excel'indeki BDP kimlik kalıbı, varsayılan da
      `"{id}@{pcs} Corp"`. Excel'de B2 hücresinden de değiştirilebilir.
-   - `settle_lag_days` — valör gecikmesi (T+0 = 0). Valör Türkiye takvimiyle hesaplanır (bölüm 4c);
+   - `settle_lag_days` — valör gecikmesi, varsayılan 1 (T+1; T+0 için 0). Valör Türkiye takvimiyle hesaplanır (bölüm 4c);
      `5_Kontrol.bat` Bloomberg'in valörüyle aynı değilse söyler.
 3. **`5_Kontrol.bat`** çalıştırın. `HATA` satırı kalmayana kadar düzeltin (bölüm 5).
 
@@ -275,19 +275,25 @@ Aranan `=`, Yeni değer `=` → **Tümünü Değiştir** (formüller Excel'e yen
 
 ## 4c. Tarih süreci: fiyat günü ve valör (Türkiye takvimi)
 
-| Çalıştırma | Fiyat günü | Valör |
+Valör = fiyat günü + 1 iş günü (T+1, varsayılan; Ayarlar → Valör gecikmesi), en erken çalıştırmadan
+sonraki ilk iş günü:
+
+| Çalıştırma | Fiyat günü | Valör (T+1) |
 |---|---|---|
-| İş günü (ör. cuma akşamı) | o gün | o gün (T+0) |
+| Pazartesi (iş günü) | pazartesi | salı |
+| Cuma akşamı | cuma | pazartesi |
 | Cumartesi / pazar | cuma (son iş günü) | pazartesi |
 | Pazartesi tatilse, hafta sonu | cuma | salı |
 | Bayram tatilinde | tatilden önceki son iş günü | tatilden sonraki ilk iş günü |
+
+T+0 kullanılırsa (gecikme 0) iş günü valörü o gün, hafta sonu pazartesidir.
 
 - Kaynak şelalesi `LAST_UPDATE_DT`'yi fiyat gününe göre değerlendirir; hafta sonu ISL1 cuma güncellendiyse
   ISL1 seçilir (önceden hafta sonu her şey BVAL'a düşüyordu).
 - Model bugünkü fotoğrafı fiyat gününün fiyatları ve valörle kurar. Kısa vadeli bonoların getirisi
   valöre çok duyarlıdır (60 günlük bonoda 1 günlük valör farkı ≈ 70 bp).
-- Geçmişte her fiyat günü için valör o gündür (+ valör gecikmesi); tatil günlerine düşen Bloomberg
-  satırları geçmişten çıkarılır.
+- Geçmişte her fiyat günü için valör o gün + valör gecikmesidir (T+1'de ertesi iş günü); tatil günlerine
+  düşen Bloomberg satırları geçmişten çıkarılır.
 - Tatiller kurulum klasöründeki `tatiller.csv`'den okunur (panel → **Takvim ve valör**). Dosya yoksa
   yerleşik liste kullanılır: 2024–2027 resmi tatilleri, dini bayramlar Diyanet takvimine göre.
   2028 bayramlarını Diyanet takvimi yayımlanınca ekleyin; panel listenin bittiğini uyarır. Arife ve
@@ -577,6 +583,8 @@ Bunlar gerçek piyasa sonuçları değil, kodun doğru çalıştığını göste
   −604 (std 36) / −171 (std 43) bp (doğrusu ≈ −600 / −170).
 - **0.7.0 bono primi:** prim yokken statik bir-dışarıda hatası 13,7 bp (0.6.0: 13,8); sentetik bonolara
   −50 bp prim eklenince model −48 bp buluyor.
+- **0.7.1 T+1 valör:** sentetik piyasa da T+1 valörle fiyatlanıyor; bir-dışarıda hatası Kalman 6,7 bp,
+  statik 14,3 bp; baz testi −607 / −165 bp.
 - **Eğri tahmini (geri test):** sentetik piyasada hiçbir model rastgele yürüyüşü belirgin geçemiyor: vadeli
   model 5 ve 20 günde %2 (eşiğin altında; yön isabeti %62–68), ortalamaya dönüş 60 günde %5. Yani çoğu ufukta
   "görüş yok" seçiliyor — tasarım gereği. Gerçek veride sonucu `Tahmin_GeriTest` gösterecek.

@@ -878,8 +878,8 @@ VIEWS.takvim = async (v) => {
   if (T.son_calisma) v.append(dateFlow(T.son_calisma, "Son çalıştırma"));
   v.append(card("Kural", null, h("div", { class: "hint", style: "font-size:13.5px;line-height:1.55" },
     h("div", {}, h("b", {}, "Fiyat günü: "), "çalıştırma günü iş günüyse o gün; cumartesi, pazar ya da tam gün tatilde son iş günü. Kaynak şelalesi (ISL1 → BGN → BVAL) LAST_UPDATE_DT'yi bu güne göre değerlendirir; hafta sonu çalışırken fiyatlar cumadan kalır."),
-    h("div", {}, h("b", {}, "Valör: "), "çalıştırma günü ya da sonraki ilk iş günü (+ Ayarlar'daki valör gecikmesi). Cumartesi/pazar → pazartesi; pazartesi tatilse salı. Kısa vadeli bonoların getirisi valöre çok duyarlıdır."),
-    h("div", {}, h("b", {}, "Geçmiş: "), "her fiyat günü için valör o gün (T+0). Tatil günlerine düşen Bloomberg satırları geçmişten çıkarılır."),
+    h("div", {}, h("b", {}, "Valör: "), "fiyat günü + Ayarlar'daki valör gecikmesi (T+1: pazartesi → salı), en erken çalıştırmadan sonraki ilk iş günü. Cumartesi/pazar (cuma fiyatı) → pazartesi; pazartesi tatilse salı. Kısa vadeli bonoların getirisi valöre çok duyarlıdır; Bloomberg'in SETTLE_DT'si farklıysa çalıştırma uyarır."),
+    h("div", {}, h("b", {}, "Geçmiş: "), "her fiyat günü için valör = o gün + valör gecikmesi. Tatil günlerine düşen Bloomberg satırları geçmişten çıkarılır."),
     h("div", {}, h("b", {}, "Yarım gün "), "(arife, 28 Ekim) iş günü sayılır; piyasa kapalıysa türünü 'tam' yapın. Dini bayramları Diyanet takvimi yayımlandıkça ekleyin."))));
   const rows = T.satirlar.map((r) => ({ ...r }));
   const DAYS = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];

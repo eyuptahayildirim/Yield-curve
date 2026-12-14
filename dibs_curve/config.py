@@ -69,7 +69,7 @@ class Config:
     resid_clip_bp: float = 1000.0  # spread geçmişinde bundan büyük sapmalar veri hatası sayılır
     # Valör: fiyat günü (hafta sonu/tatilde çalıştırma gününden sonraki ilk iş günü) + bu kadar iş günü.
     # Türkiye takvimi (tatiller.csv) kullanılır: cumartesi/pazar -> pazartesi, pazartesi tatilse salı.
-    settle_lag_days: int = 0  # T+0 = 0, T+1 = 1 (iş günü)
+    settle_lag_days: int = 1  # valör = fiyat günü + bu kadar iş günü (T+1 = 1, T+0 = 0)
 
     # ---------------------------------------------------------------- kotasyon kalitesi / ağırlık
     max_ba_bp_good: float = 40.0  # alış-satış makası bundan genişse "iyi kotasyon" sayılmaz
