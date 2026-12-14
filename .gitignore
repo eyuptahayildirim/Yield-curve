@@ -28,3 +28,10 @@ Fiyat_Kontrol.eski.xlsx
 
 # Kullanıcının tatil listesi (panel > Takvim)
 tatiller.csv
+
+# TimesFM ortami ve model agirliklari (6_TimesFM_Kur.bat)
+timesfm_env/
+modeller/
+# Kullanicinin portfoyu (panel > Portfoy)
+portfoy.csv
+portfoy.yedek.csv

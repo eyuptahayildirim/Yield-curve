@@ -75,6 +75,8 @@ class Config:
     max_ba_bp_good: float = 40.0  # alış-satış makası bundan genişse "iyi kotasyon" sayılmaz
     ba_floor_bp: float = 3.0  # ağırlıkta alt sınır (1/max(makas, taban))
     last_only_ba_bp: float = 60.0  # sadece son fiyat varsa varsayılan makas
+    min_real_ba_bp: float = 1.0  # makas bundan darsa (alış = satış) değerlenmiş fiyat sayılır
+    zero_spread_ba_bp: float = 15.0  # değerlenmiş fiyatın varsayılan makası (ağırlık ve sinyal maliyeti)
     use_last_if_no_quote: bool = True
     volume_weight: float = 0.5  # 0 = hacim ağırlığı yok
     benchmark_isins: list = field(default_factory=list)  # boşsa hacme göre otomatik
@@ -98,6 +100,15 @@ class Config:
     # ve ilk segmentte bono yokken güçlü çıpa farkı bir sonraki PPK'ya sahte indirim olarak yığar.
     # Bu ağırlıkla ilk segment, bono yoksa "sonraki PPK'da değişim yok" önseline göre belirlenir.
     lam_anchor: float = 1e-4
+    # İlk segmentte vadesi dolan seri yoksa (PPK'lar arası günlerin çoğu) çıpa = TLREF + son ölçülen baz,
+    # ağırlığı bu: segment gürültüye ya da bir sonraki PPK beklentisine kaymaz.
+    lam_anchor_carry: float = 1e-2
+    basis_ewma_alpha: float = 0.5  # ölçülen bazın güncellenme hızı (1 = yalnız son ölçüm)
+    # Kuponsuz primi: bonolar (ve kuponsuz tahviller) eğriye göre ortak bir spread'le işlem görür
+    # (bono primi). Eğri uyumunda tek bir parametre olarak tahmin edilir; bonolar kendi aralarında kıyaslanır.
+    zero_premium: bool = True
+    lam_zero_premium: float = 1e-6
+    lam_zero_premium_tv: float = 1.0  # önceki günün primine bağ (büyüdükçe prim daha yavaş değişir)
     fwd_bounds: tuple = (0.0, 1.5)  # forward'ların (sürekli bileşik) izin verilen aralığı
 
     # ---------------------------------------------------------------- adil değer eğrisi (katman 2)
@@ -122,6 +133,24 @@ class Config:
     # TCMB politika faizi (bir hafta vadeli repo, %): grafiklerde çizgi, kısa uç bazı ve fonlama tabanı için.
     # PPK kararından sonra Ayarlar'dan güncelleyin.
     policy_rate_pct: float | None = 36.0
+
+    # ---------------------------------------------------------------- eğri tahmini (panel > Eğri tahmini)
+    # Modeller: RY (rastgele yürüyüş), VADELİ (bugünkü eğrinin ima ettiği), ORT (ortalamaya dönüş),
+    # TIMESFM (Google TimesFM 2.5; 6_TimesFM_Kur.bat ile ayrı ortama kurulur). Geri testte rastgele
+    # yürüyüşü en az tahmin_min_beceri_pct geçemeyen model seçilmez: beklenen eğri hareketi 0 alınır.
+    tahmin_model: str = "otomatik"  # otomatik | RY | VADELİ | ORT | TIMESFM
+    tahmin_min_beceri_pct: float = 3.0
+    tahmin_bt_start: int = 60  # geri test kaçıncı günden başlar (öncesi ısınma)
+    tahmin_bt_step: int = 2  # geri testte kaç günde bir başlangıç
+    use_timesfm: bool = True  # kuruluysa kullan
+    timesfm_python: str | None = None  # boşsa kurulum klasöründeki timesfm_env
+    timesfm_model: str | None = None  # boşsa modeller/timesfm-2.5-200m-pytorch, o da yoksa Hugging Face
+    timesfm_max_context: int = 512
+    timesfm_timeout_s: int = 1200
+
+    # ---------------------------------------------------------------- portföy (panel > Portföy)
+    portfoy_islem_min_bp: float = 10.0  # takas önerisi için yarım makaslar sonrası en az yıllık kazanç (bp)
+    portfoy_spread_donus: bool = True  # beklentiye spread'in yarı ömürle kapanmasını kat
 
     # ---------------------------------------------------------------- sinyal / backtest
     # Sinyal kaynağı: "pc" = gösterge (fiyatlama) eğrisine spread — hedge'lenebilir ölçü

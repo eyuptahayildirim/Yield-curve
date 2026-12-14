@@ -130,6 +130,8 @@ class FitResult:
     jac: np.ndarray | None = None
     fun: np.ndarray | None = None
     n_data: int = 0
+    zero_prem: float = 0.0  # kuponsuz primi (sürekli faiz, ondalık; − = bonolar eğrinin altında / pahalı)
+    prem_used: bool = False  # o gün prim ayrıca tahmin edilebildi mi
 
 
 class PricingCurveFitter:
@@ -162,12 +164,30 @@ class PricingCurveFitter:
             return PricingCurve(np.array([0.0, 1e-9]), np.array([g[0]]), knots, g)
         return PricingCurve(bounds, x[:K], knots, g)
 
+    @staticmethod
+    def _zero_t(snap: Snapshot) -> np.ndarray:
+        """Kuponsuz serilerin vadesi (yıl); kuponlularda NaN."""
+        return np.array([t[-1] if b.is_zero else np.nan for b, (t, _) in zip(snap.bonds, snap.block.per_bond)])
+
+    def prices_with_premium(self, snap: Snapshot, curve, b: float) -> np.ndarray:
+        """Bütün seriler için model kirli fiyatı; kuponsuzlar kuponsuz primiyle (exp(-b t))."""
+        p = snap.block.price(curve.df)
+        if b:
+            zt = self._zero_t(snap)
+            m = np.isfinite(zt)
+            p = p.copy()
+            p[m] = p[m] * np.exp(-b * zt[m])
+        return p
+
     def fit(self, snap: Snapshot, init: np.ndarray | None = None, exclude: np.ndarray | None = None,
-            use_benchmark_mult: bool = True) -> FitResult:
+            use_benchmark_mult: bool = True, init_prem: float = 0.0, prior_prem: float | None = None) -> FitResult:
         cfg = self.cfg
         bounds, knots = self.layout(snap)
         K = len(bounds) - 1
-        anchor = snap.anchor_cont
+        # çıpa: pipeline doldurduysa TLREF + son ölçülen baz (ve ağırlığı), yoksa TLREF
+        anchor = snap.anchor_fit if getattr(snap, "anchor_fit", None) is not None else snap.anchor_cont
+        lam_anchor = (snap.lam_anchor_fit if getattr(snap, "lam_anchor_fit", None) is not None
+                      else getattr(cfg, "lam_anchor", 0.0))
         n_par = self._n_free_steps(K, anchor) + len(knots)
 
         used = snap.has_quote.copy()
@@ -189,9 +209,27 @@ class PricingCurveFitter:
         init = np.clip(np.asarray(init, dtype=float), lo + 1e-6, hi - 1e-6)
 
         sq_step, sq_step2, sq_curv = np.sqrt(cfg.lam_step), np.sqrt(cfg.lam_step2), np.sqrt(cfg.lam_curv)
-        sq_anchor = np.sqrt(getattr(cfg, "lam_anchor", 0.0)) if anchor is not None else 0.0
+        sq_anchor = np.sqrt(lam_anchor) if anchor is not None else 0.0
         dk = np.diff(knots)
         hub_all = np.ones(len(snap.bonds))
+        zt_all = self._zero_t(snap)
+        is_z = np.isfinite(zt_all)
+        mat_all = np.array([t[-1] for t, _ in snap.block.per_bond])
+        # kuponsuz primi ancak kısa uçta kuponlu seri de varsa ayırt edilebilir
+        use_prem = (getattr(cfg, "zero_premium", False) and (used & is_z).sum() >= 2
+                    and (used & ~is_z & (mat_all < 1.5)).sum() >= 1)
+        sq_prem = np.sqrt(getattr(cfg, "lam_zero_premium", 1e-6))
+        # prim günden güne yavaş değişir: önceki günün tahminine yumuşak bağ (gürültüyü süzer, kalıcı primi biriktirir)
+        sq_prem_tv = np.sqrt(getattr(cfg, "lam_zero_premium_tv", 0.0)) if prior_prem is not None else 0.0
+        x0 = np.concatenate([init, [init_prem if use_prem else 0.0]]) if use_prem else init
+        lo_v = np.concatenate([np.full(n_par, lo), [-0.15]]) if use_prem else lo
+        hi_v = np.concatenate([np.full(n_par, hi), [0.15]]) if use_prem else hi
+        if use_prem:
+            x0[-1] = float(np.clip(x0[-1], -0.149, 0.149))
+        # bugün ayırt edilemiyorsa (kısa kuponlu yok / bono az) dünkü prim sabit uygulanır, sıfırlanmaz
+        fixed_prem = (float(prior_prem) if (not use_prem and prior_prem is not None
+                                            and getattr(cfg, "zero_premium", False)) else 0.0)
+        init = x0
         for it in range(4):  # Huber IRLS + aşırı uç baskıları ayıklama
             idx = np.where(used)[0]
             sub = snap.block.subset(used)
@@ -199,10 +237,16 @@ class PricingCurveFitter:
             scale = 1e4 / (p_mkt * snap.dmod[idx])
             ww = w[idx] / np.mean(w[idx])
             sw = np.sqrt(ww * hub_all[idx])
+            zt = zt_all[idx]
+            zm = np.isfinite(zt)
 
             def resid(x):
-                c = self._unpack(x, bounds, knots, anchor)
-                e = sw * (sub.price(c.df) - p_mkt) * scale
+                c = self._unpack(x[:n_par], bounds, knots, anchor)
+                pm = sub.price(c.df)
+                b_now = x[-1] if use_prem else fixed_prem
+                if b_now:
+                    pm = np.where(zm, pm * np.exp(-b_now * np.nan_to_num(zt)), pm)
+                e = sw * (pm - p_mkt) * scale
                 path = np.concatenate([c.fs, c.g[:1]])  # basamaklar + eğriye geçiş
                 pen = [sq_step * np.diff(path) * 1e4]
                 # 2. fark (zikzak) cezası: TLREF varsa ilk segment hariç — ilk segment TLREF'e yumuşak bağlı;
@@ -213,15 +257,20 @@ class PricingCurveFitter:
                 if len(knots) >= 3:
                     sl = np.diff(c.g) / dk
                     pen.append(sq_curv * np.diff(sl) * 1e4)
-                if sq_anchor > 0:  # ilk segment ≈ TLREF (yumuşak)
+                if sq_anchor > 0:  # ilk segment ≈ çıpa (yumuşak)
                     pen.append(np.array([sq_anchor * (c.fs[0] - anchor) * 1e4]))
+                if use_prem:
+                    pen.append(np.array([sq_prem * x[-1] * 1e4]))
+                    if sq_prem_tv > 0:
+                        pen.append(np.array([sq_prem_tv * (x[-1] - prior_prem) * 1e4]))
                 return np.concatenate([e] + pen)
 
             sol = least_squares(resid, init, method="trf", loss="linear",
-                                bounds=(lo, hi), x_scale=0.05, max_nfev=2000)
+                                bounds=(lo_v, hi_v), x_scale=0.05, max_nfev=2000)
             init = sol.x
-            curve = self._unpack(sol.x, bounds, knots, anchor)
-            p_all = snap.block.price(curve.df)
+            curve = self._unpack(sol.x[:n_par], bounds, knots, anchor)
+            prem = float(sol.x[-1]) if use_prem else fixed_prem
+            p_all = self.prices_with_premium(snap, curve, prem)
             y_model = model_yields(snap.block, p_all, snap.y_mid)
             err = (snap.y_mid - y_model) * 1e4
             e_used = err[used]
@@ -237,8 +286,9 @@ class PricingCurveFitter:
 
         ww_all = w[used] / np.mean(w[used])
         rmse = float(np.sqrt(np.sum(ww_all * err[used] ** 2) / np.sum(ww_all)))
-        return FitResult(curve=curve, params=sol.x, used=used, y_model=y_model, err_bp=err, rmse_bp=rmse,
-                         success=bool(sol.success), jac=sol.jac, fun=sol.fun, n_data=len(idx))
+        return FitResult(curve=curve, params=sol.x[:n_par], used=used, y_model=y_model, err_bp=err, rmse_bp=rmse,
+                         success=bool(sol.success), jac=sol.jac[:, :n_par], fun=sol.fun, n_data=len(idx),
+                         zero_prem=prem, prem_used=bool(use_prem))
 
 
 # ====================================================================== katman 2

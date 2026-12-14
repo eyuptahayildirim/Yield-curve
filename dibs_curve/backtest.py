@@ -53,7 +53,8 @@ def loo_pricing(hist: History, every: int | None = None, warmup: int | None = No
                 continue
             ex = np.zeros(len(snap.bonds), dtype=bool)
             ex[i] = True
-            fit = fitter.fit(snap, init=full.params, exclude=ex)
+            fit = fitter.fit(snap, init=full.params, exclude=ex, init_prem=getattr(snap, "prior_prem", None) or 0.0,
+                             prior_prem=getattr(snap, "prior_prem", None))
             y_curve = fit.y_model[i]
             s_hat = float(past.ewm(halflife=pd.Timedelta(days=cfg.spread_halflife_days), times=past.index)
                           .mean().iloc[-1])

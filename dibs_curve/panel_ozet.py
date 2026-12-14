@@ -131,6 +131,7 @@ def build(hist, out: dict, cfg, tag: str = "", extra: dict | None = None, images
                    "politika": _js(out.get("basis_pol"))},
         "tarih": out.get("tarih"),
         "tasima_girdi": out.get("tasima_girdi"),
+        "tahmin": out.get("tahmin"),
         "resimler": images or [],
     }
 

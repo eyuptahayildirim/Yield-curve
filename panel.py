@@ -48,6 +48,9 @@ JOBS = {
                 "Bloomberg bağlantısı, kimlikler, fiyat kaynakları, kupon/valör, çıpa ve eğri uyumu."),
     "deneme": ("Sentetik deneme (Bloomberg'siz)", ["demo_synthetic.py"],
                "Gerçek olmayan bir piyasayla bütün sistemi dener; Bloomberg gerektirmez."),
+    "timesfm": ("TimesFM kurulumu (isteğe bağlı)", ["timesfm_kur.py"],
+                "Google TimesFM 2.5 eğri tahmin modelini ayrı bir Python 3.11 ortamına kurar (~3 GB, birkaç dakika). "
+                "Anaconda ortamına dokunmaz. Sonraki eğri çalıştırmasında tahmine ve geri teste girer."),
 }
 EVENT_TYPES = ["TCMB_ALIM", "HAZINE_GERI_ALIM", "HAZINE_IHRAC", "REJIM"]
 EVENT_COLS = ["date", "isin", "type", "amount_mn", "yield_pct", "note"]
@@ -348,9 +351,53 @@ def fonlama(q: dict) -> dict:
         return float(str(v).replace(",", ".").replace("+", ""))
 
     base = (q.get("taban") or ["tlref"])[0]
+    model = (q.get("model") or [None])[0] or None
     summary, df = TS.analyze(inp, num("spread"), int(num("ufuk", inp["varsayılan"]["ufuk_gun"])), base,
-                             num("oran"))
-    return {"ozet": summary, "tablo": table(df), "klasor": oz.get("klasor", "")}
+                             num("oran"), tahmin=oz.get("tahmin"), model=model)
+    from dibs_curve.portfoy import clean
+
+    return {"ozet": clean(summary), "tablo": table(df), "klasor": oz.get("klasor", "")}
+
+
+def portfoy(q: dict) -> dict:
+    """Portföy: kayıtlı satırlar + (son çalıştırma varsa) analiz, paneldeki fonlama/ufuk/model ile."""
+    from dibs_curve import portfoy as PF
+
+    rows = PF.load()
+    out = {"satirlar": rows, "dosya": PF.FILE.name, "analiz": None}
+    oz = ozet()
+    inp = oz.get("tasima_girdi")
+    if not inp:
+        out["uyari"] = "Analiz için modeli bir kez çalıştırın (Çalıştır > eğri)."
+        return PF.clean(out)
+    out["isinler"] = [{"isin": s["isin"], "ad": s.get("ad"), "vade": s.get("vade"), "kimlik": s.get("kimlik")}
+                      for s in inp["seriler"]]
+    if not rows:
+        return PF.clean(out)
+
+    def num(k, default=None):
+        v = (q.get(k) or [None])[0]
+        if v in (None, ""):
+            return default
+        return float(str(v).replace(",", ".").replace("+", ""))
+
+    s = _settings()
+    from dibs_curve.ayarlar import apply_overrides
+
+    apply_overrides(s.CFG, s.LOOKBACK_DAYS)
+    out["analiz"] = PF.analyze(rows, inp, oz.get("tahmin"), s.CFG, num("spread"),
+                               int(num("ufuk", inp["varsayılan"]["ufuk_gun"])), (q.get("taban") or ["tlref"])[0],
+                               num("oran"), (q.get("model") or [None])[0] or None)
+    out["tarih"] = (oz.get("tahmin") or {}).get("tarih") or inp.get("fiyat_günü")
+    return PF.clean(out)
+
+
+def portfoy_kaydet(data: dict) -> str:
+    from dibs_curve import portfoy as PF
+
+    rows = PF.save(data.get("satirlar") or [])
+    tot = sum(r["nominal"] for r in rows)
+    return f"{len(rows)} satır kaydedildi (portfoy.csv), toplam nominal {tot:,.0f} TL".replace(",", ".")
 
 
 def takvim() -> dict:
@@ -454,6 +501,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(fonlama(q))
             if p == "/api/takvim":
                 return self._json(takvim())
+            if p == "/api/portfoy":
+                return self._json(portfoy(q))
             if p == "/api/is":
                 return self._json(JOB.status(int((q.get("from") or ["0"])[0])))
             return self._json({"hata": "bulunamadı"}, 404)
@@ -487,6 +536,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"mesaj": senaryolar_kaydet(data)})
             if p == "/api/takvim":
                 return self._json({"mesaj": takvim_kaydet(data)})
+            if p == "/api/portfoy":
+                return self._json({"mesaj": portfoy_kaydet(data)})
             return self._json({"hata": "bulunamadı"}, 404)
         except (ValueError, RuntimeError) as e:
             return self._json({"hata": str(e)}, 400)

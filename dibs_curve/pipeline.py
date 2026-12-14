@@ -29,6 +29,7 @@ class History:
     amt_out_mn: dict = field(default_factory=dict)
     kalman: KalmanCurve | None = None
     quality: dict = field(default_factory=dict)  # date -> {ok, neden, rmse, ayıklanan, en_kötü}
+    basis: dict = field(default_factory=dict)  # date -> {ölçüldü, taşınan_bp} kısa uç bazı (TLREF'e göre)
 
     def panel(self, col: str) -> pd.DataFrame:
         return self.long.pivot(index="date", columns="isin", values=col).sort_index()
@@ -93,6 +94,20 @@ def _quality_row(snap: Snapshot, pc: FitResult, ok: bool, why: str) -> dict:
                                  if np.isfinite(pc.err_bp[i]))}
 
 
+def first_segment_identified(snap: Snapshot, cfg: Config) -> bool:
+    """İlk segmentte (valör -> ilk PPK etkin günü) vadesi dolan kotasyonlu seri var mı? Varsa kısa uç bazı
+    veriden ölçülür; yoksa segmenti veri belirlemez (çıpa = TLREF + son ölçülen baz)."""
+    from .curves import PricingCurveFitter
+
+    bounds, _ = PricingCurveFitter(cfg).layout(snap)
+    if len(bounds) < 2:
+        return False
+    s1 = bounds[1] + 3.0 / 365.0
+    mat = np.array([t[-1] for t, _ in snap.block.per_bond])
+    ok = snap.has_quote & ~snap.event_excl & (mat <= s1)
+    return bool(ok.any())
+
+
 def fair_value_fitter(cfg: Config):
     if cfg.fair_value_model == "svensson":
         return SvenssonFitter(cfg)
@@ -132,6 +147,10 @@ def run_history(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame
     kf_state = None
     rows = []
     prev_pc = prev_fv = prev_sv = None
+    prev_prem_pc = prev_prem_fv = 0.0
+    prem_seen_pc = prem_seen_fv = False
+    basis_est = None  # son ölçülen kısa uç bazı (sürekli faiz, ondalık)
+    alpha = float(getattr(cfg, "basis_ewma_alpha", 0.5))
     t0 = time.time()
     for k, d in enumerate(dates):
         bench = _bench_from_vol(vol_roll.loc[d] if d in vol_roll.index else pd.Series(dtype=float),
@@ -146,9 +165,21 @@ def run_history(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame
                               settle=asof_settle if (asof_settle is not None and k == len(dates) - 1) else None)
         if (snap.has_quote & ~snap.event_excl).sum() < 6:
             continue
+        ident = False
+        if snap.anchor_cont is not None:
+            ident = first_segment_identified(snap, cfg)
+            snap.basis_identified = ident
+            if basis_est is not None:
+                snap.anchor_fit = snap.anchor_cont + basis_est
+            snap.lam_anchor_fit = cfg.lam_anchor if (ident or basis_est is None) else cfg.lam_anchor_carry
         ex = snap.event_excl
-        pc = pcf.fit(snap, init=prev_pc, exclude=ex)
-        fv = fvf.fit(snap, init=prev_fv, exclude=ex)
+        # prim önseli: yalnız önceki iyi günde prim gerçekten tahmin edilebildiyse (yoksa serbest tahmin)
+        prior_pc = prev_prem_pc if prem_seen_pc else None
+        prior_fv = prev_prem_fv if prem_seen_fv else None
+        pc = pcf.fit(snap, init=prev_pc, exclude=ex, init_prem=prev_prem_pc, prior_prem=prior_pc)
+        fv = fvf.fit(snap, init=prev_fv, exclude=ex, init_prem=prev_prem_fv, prior_prem=prior_fv) \
+            if hasattr(fvf, "prices_with_premium") else fvf.fit(snap, init=prev_fv, exclude=ex)
+        snap.prior_prem = prior_pc  # bir-dışarıda testi aynı önseli kullanır
         sv = svf.fit(snap, init=prev_sv, exclude=ex)
         ok_pc, why_pc = fit_quality(snap, pc, cfg)
         ok_fv, why_fv = fit_quality(snap, fv, cfg, check_rmse=False)
@@ -157,6 +188,15 @@ def run_history(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame
         hist.quality[d] = _quality_row(snap, pc, fit_ok, why)
         if fit_ok:  # kötü günün parametreleri ertesi güne başlangıç olmasın
             prev_pc, prev_fv = pc.params, fv.params
+            prev_prem_pc, prev_prem_fv = pc.zero_prem, getattr(fv, "zero_prem", 0.0)
+            prem_seen_pc = prem_seen_pc or pc.prem_used
+            prem_seen_fv = prem_seen_fv or getattr(fv, "prem_used", False)
+            if ident and snap.anchor_cont is not None:
+                meas = float(pc.curve.fs[0]) - snap.anchor_cont
+                basis_est = meas if basis_est is None else alpha * meas + (1 - alpha) * basis_est
+        if snap.anchor_cont is not None:
+            hist.basis[d] = {"ölçüldü": bool(ident and fit_ok),
+                             "taşınan_bp": None if basis_est is None else basis_est * 1e4}
         prev_sv = sv.params
         hist.snaps[d], hist.pc[d], hist.fv[d], hist.sv[d] = snap, pc, fv, sv
         kd = None

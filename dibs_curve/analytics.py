@@ -165,6 +165,9 @@ def rich_cheap(hist: History, asof=None) -> pd.DataFrame:
             "tür": b.kind, "gösterge": bool(snap.benchmark[i]),
             "alış": snap.bid[i], "satış": snap.ask[i], "piyasa_getiri_%": snap.y_mid[i] * 100,
             "makas_bp": snap.ba_bp[i], "iyi_kotasyon": bool(snap.good[i]),
+            "fiyat_türü": ("değerlenmiş (alış=satış)" if snap.evaluated is not None and snap.evaluated[i]
+                           else "faizden çevrildi" if snap.yield_quoted is not None and snap.yield_quoted[i]
+                           else "kotasyon" if snap.has_quote[i] else ""),
             "fiyatlama_eğrisi_getiri_%": pc.y_model[i] * 100, "adil_değer_getiri_%": fv.y_model[i] * 100,
         }
         stats = {}
@@ -301,10 +304,12 @@ def curve_history(hist: History, tenors=(0.25, 1.0, 2.0, 5.0, 10.0)) -> pd.DataF
         T = np.array(tenors)
         z = np.where(ok & (T <= max_t + 0.25), c.zero_annual(T) * 100, np.nan)
         anc = 100 * 365 * np.expm1(snap.anchor_cont / 365) if snap.anchor_cont is not None else np.nan
-        rows.append([d, anc, short_basis_bp(c, snap.anchor_cont) if ok else np.nan, ok,
-                     hist.pc[d].rmse_bp, hist.fv[d].rmse_bp, hist.sv[d].rmse_bp] + list(z))
-    cols = ["tarih", "çıpa_gecelik_%", "kısa_uç_bazı_bp", "uyum_iyi", "RMSE_fiyatlama_bp", "RMSE_adil_bp",
-            "RMSE_svensson_bp"] + [f"sıfır_{t:g}Y_%" for t in tenors]
+        bi = getattr(hist, "basis", {}).get(d, {})
+        rows.append([d, anc, short_basis_bp(c, snap.anchor_cont) if ok else np.nan, bool(bi.get("ölçüldü", False)),
+                     ok, hist.pc[d].rmse_bp, hist.fv[d].rmse_bp, hist.sv[d].rmse_bp,
+                     getattr(hist.pc[d], "zero_prem", 0.0) * 1e4] + list(z))
+    cols = ["tarih", "çıpa_gecelik_%", "kısa_uç_bazı_bp", "baz_ölçüldü", "uyum_iyi", "RMSE_fiyatlama_bp",
+            "RMSE_adil_bp", "RMSE_svensson_bp", "kuponsuz_primi_bp"] + [f"sıfır_{t:g}Y_%" for t in tenors]
     return pd.DataFrame(rows, columns=cols)
 
 

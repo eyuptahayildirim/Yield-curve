@@ -138,6 +138,11 @@ class Snapshot:
     screened: np.ndarray | None = None  # kaba veri hatası diye ayıklanan baskılar
     yield_quoted: np.ndarray | None = None  # faiz olarak kote edilip fiyata çevrilen kuponsuzlar
     raw_last: np.ndarray | None = None  # kaynaktan gelen ham PX_LAST (çevrilmeden önce)
+    evaluated: np.ndarray | None = None  # alış = satış: değerlenmiş fiyat, makas varsayılan
+    anchor_fit: float | None = None  # eğri uyumunda kullanılan çıpa (TLREF + son ölçülen baz)
+    lam_anchor_fit: float | None = None  # çıpa ağırlığı (ilk segment veriyle belirliyse zayıf)
+    basis_identified: bool = False  # ilk segmentte (bugün -> ilk PPK) vadesi dolan kotasyonlu seri var mı
+    prior_prem: float | None = None  # önceki iyi günün kuponsuz primi (fit önseli)
     screened_y: np.ndarray | None = None  # ayıklananların ham getirisi (rapor için)
 
     @property
@@ -163,6 +168,11 @@ def build_snapshot(bonds_all: list[Bond], quotes_day: pd.DataFrame, date, cfg: C
         if b.kind not in cfg.curve_kinds:
             continue
         if (b.maturity - settle).days < cfg.min_days_to_maturity:
+            continue
+        # ihraç öncesi (when-issued) fiyat eğriye girmez. İhraç tarihi 45 günden ileride görünüyorsa bu
+        # ihraç öncesi işlem değil veri hatasıdır (ör. ISSUE_DT yanlış): filtre uygulanmaz.
+        if (b.issue_date is not None and not pd.isna(b.issue_date)
+                and settle < b.issue_date <= settle + pd.Timedelta(days=45)):
             continue
         t, a, ai = b.cashflows(settle)
         if len(t) == 0:
@@ -271,6 +281,10 @@ def build_snapshot(bonds_all: list[Bond], quotes_day: pd.DataFrame, date, cfg: C
             arr[screened] = np.nan
         two_sided = two_sided & ~screened
 
+    # alış = satış (makas ~0): değerlenmiş/tek fiyat (çoğunlukla BVAL). Gerçek makas bilinmediği için
+    # ağırlık ve sinyal maliyeti varsayılan makasla hesaplanır (yoksa 3 bp tabanla 10 kat ağır sayılırdı)
+    evaluated = two_sided & np.isfinite(ba_bp) & (ba_bp < cfg.min_real_ba_bp)
+    ba_bp[evaluated] = cfg.zero_spread_ba_bp
     has_quote = np.isfinite(y_mid)
     good = two_sided & has_quote & (ba_bp <= cfg.max_ba_bp_good)
 
@@ -312,4 +326,4 @@ def build_snapshot(bonds_all: list[Bond], quotes_day: pd.DataFrame, date, cfg: C
                     ba_bp=ba_bp, dmod=dmod, volume=vol, has_quote=has_quote, good=good, benchmark=bench,
                     weight=w, anchor_cont=anchor_cont, event_excl=excl, free_float=ff,
                     auction_obs=auction_obs, screened=screened, screened_y=screened_y,
-                    yield_quoted=yq, raw_last=raw_last)
+                    yield_quoted=yq, raw_last=raw_last, evaluated=evaluated)

@@ -117,9 +117,23 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
     from . import tasima as TS
     from .takvim import fmt as tfmt
 
+    from . import tahmin as TH
+
+    print("Eğri tahmini ve geri testi (RY / vadeli / ortalamaya dönüş / TimesFM) ...")
+    try:
+        tah = TH.run_forecasts(hist, cfg, workdir=out_dir.parent / "data" if (out_dir.parent / "data").exists()
+                               else out_dir, verbose=True)
+        for h in tah["ufuklar"]:
+            sec = tah["secim"][str(h)]
+            print(f"  {h:>2} gün: {TH.MODEL_NAMES.get(sec['model'], sec['model'])}"
+                  + (f" (RY'ye göre beceri %{sec['beceri_%']:.0f})" if sec["model"] != "RY" else
+                     " — " + sec.get("not", "")))
+    except Exception as e:  # tahmin raporu engellemesin
+        print(f"(Eğri tahmini yapılamadı: {e})")
+        tah = None
     try:
         tas_in = TS.build_inputs(hist, rc, cfg)
-        tas_sum, tas_df = TS.analyze(tas_in)
+        tas_sum, tas_df = TS.analyze(tas_in, tahmin=tah)
     except Exception as e:  # taşıma hesabı raporu engellemesin
         print(f"(Fonlama/taşıma hesabı yapılamadı: {e})")
         tas_in, tas_sum, tas_df = None, None, None
@@ -141,6 +155,10 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
         "Kısa uç bazı: ilk segment − TLREF (bp, fiyatlama eğrisi)": (round(basis_pc, 0) if np.isfinite(basis_pc)
                                                                       else "-"),
         "Kısa uç bazı (bp, Kalman)": round(basis_kf, 0) if np.isfinite(basis_kf) else "-",
+        "Kısa uç bazı bugün": ("bonoyla ölçüldü" if hist.basis.get(asof, {}).get("ölçüldü")
+                               else "son ölçüm taşındı (ilk segmentte vadesi dolan bono yok)"),
+        "Kuponsuz (bono) primi (bp)": round(hist.pc[asof].zero_prem * 1e4, 0),
+        "Değerlenmiş fiyatlı seri (alış=satış)": int(np.nansum(snap.evaluated)) if snap.evaluated is not None else 0,
         "Politika faizi (%)": pol if pol is not None else "-",
         "Kısa uç: ilk segment − politika faizi (bp)": round(basis_pol, 0) if np.isfinite(basis_pol) else "-",
         "Faiz olarak gelip fiyata çevrilen bono": "; ".join(yq) or "yok",
@@ -157,6 +175,12 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
                                                f"{tas_sum['fonlama_basit_pct']:.2f} basit, {tas_sum['ufuk_gun']} gün ufuk"
                                                if tas_sum else "-"),
         "Fonlamaya göre ucuz / pahalı seri": (f"{tas_sum['ucuz']} / {tas_sum['pahalı']}" if tas_sum else "-"),
+        "Eğri tahmini (taşıma ufkunda kullanılan model)": (tas_sum.get("tahmin_modeli_adı", "-") if tas_sum else "-"),
+        "Beklentiye göre ucuz / pahalı seri": (f"{tas_sum['beklentiye_göre_ucuz']} / {tas_sum['beklentiye_göre_pahalı']}"
+                                                if tas_sum else "-"),
+        "Fonlamaya göre pahalı ama beklentiye göre alınabilir": (tas_sum.get("pahalı_ama_alınabilir", "-")
+                                                                  if tas_sum else "-"),
+        "TimesFM": tah["timesfm"] if tah else "-",
         "Bireysel stopaj varsayımı (%)": cfg.retail_withholding_pct,
     }})
     ozet.index.name = "kalem"
@@ -165,13 +189,28 @@ def run_all(static: pd.DataFrame, quotes: pd.DataFrame, anchor: pd.DataFrame | N
               "Eğri": ct.set_index("vade_yıl"), "Belirsizlik_Eğri": unc, **scn,
               "Geçmiş_Eğri": ch.set_index("tarih"), "Geçmiş_Kalite": qual}
     if tas_df is not None:
-        sheets["Fonlama_Taşıma"] = tas_df.set_index("kimlik")
+        sheets["Fonlama_Taşıma"] = tas_df.set_index("isin")
+    if tah is not None:
+        sheets["Tahmin"] = TH.live_table(tah)
+        sheets["Tahmin_GeriTest"] = TH.summary_table(tah)
+        sheets["Tahmin_GeriTest_Vade"] = pd.DataFrame(tah.get("geri_test_vade", []))
+    from . import portfoy as PF
+
+    pf_rows = PF.load()
+    if pf_rows and tas_in is not None:
+        try:
+            pf = PF.analyze(pf_rows, tas_in, tahmin=tah, cfg=cfg, krd=krd, hist=hist)
+            sheets["Portföy"] = pd.DataFrame(pf["pozisyonlar"])
+            sheets["Portföy_Öneriler"] = pd.DataFrame(pf["oneriler"] + pf["al_fikirleri"] + pf["takaslar"])
+            print(f"Portföy: {len(pf_rows)} satır; {len(pf['oneriler'])} öneri, {len(pf['takaslar'])} takas fikri")
+        except Exception as e:
+            print(f"(Portföy analizi yapılamadı: {e})")
     if ev_list is not None:
         sheets["Olaylar"] = ev_list
         sheets["Olay_Birikim"] = ev_sum
     out = {"rich_cheap": rc, "illiquid": ill, "krd": krd, "curve": ct, "curve_hist": ch, "uncertainty": unc,
            "calibration": calib, "scenarios": scn, "quality": qual, "basis_pc": basis_pc, "basis_kf": basis_kf,
-           "basis_pol": basis_pol, "ozet": ozet, "tasima_girdi": tas_in, "tasima": tas_df, "tarih": tarih,
+           "basis_pol": basis_pol, "ozet": ozet, "tasima_girdi": tas_in, "tasima": tas_df, "tarih": tarih, "tahmin": tah,
            "uncertainty_fine": unc_fine}
 
     if do_backtest:

@@ -8,6 +8,11 @@ Bloomberg verisiyle nominal DİBS eğrisini kurar ve desk için şu çıktılar�
 3. **Rich/cheap tablosu:** Spread, z-skor, yarı ömür, makas, belirsizlik, carry ve roll-down; sinyaller.
 3b. **Fonlama analizi:** TLREF ± bp fonlamayla her serinin taşıması, kayması ve başabaş getiri
    değişimi; fonlamaya göre ucuz/pahalı (panelde anında, raporda `Fonlama_Taşıma`).
+3c. **Eğri tahmini:** Vade dilimi getirilerinin 1–60 iş günü sonrası için tahmini (rastgele yürüyüş,
+   eğrinin ima ettiği yol, ortalamaya dönüş, isteğe bağlı Google TimesFM 2.5) ve geri testi. Geri testi
+   geçen model "bugün pahalı ama getiri düşecekse yine alınır" hesabına girer; geçemiyorsa görüş yok.
+3d. **Portföy:** Stoklarınız (ISIN + nominal) için piyasa değeri, DV01, beklenen K/Z, VaR ve
+   ARTIR / AZALT / SAT / TUT önerileri, DV01-eşit takas fikirleri.
 4. **Likit olmayan seri fiyatı:** Eğri + serinin kendi spread'i, %90 bantla.
 5. **Olay takvimi:** TCMB doğrudan alımları (APİ portföyü), Hazine geri alımları, rejim değişiklikleri.
 6. **PPK senaryoları:** İma edilen karar olasılıkları, faiz yolu dağılımı, sonuç başına seri K/Z.
@@ -64,10 +69,12 @@ call C:\Users\KULLANICI\Anaconda3\Library\bin\conda activate
 | `3_Bloomberg_Gun_Sonu.bat` | Bloomberg'den çeker, eğriyi ve raporları üretir, `output/` açılır | Her gün |
 | `4_Fiyat_Kontrol.bat` | Yalnızca fiyat gününün (hafta sonu: son iş günü) fiyatlarını çeker, fiyat kontrol Excel'ini yazar (hızlı) | Fiyatlardan şüphelendiğinizde |
 | `5_Kontrol.bat` | Kurulumu, Bloomberg bağlantısını ve veriyi kontrol eder | İlk kurulumda ve sorun olduğunda |
+| `6_TimesFM_Kur.bat` | İsteğe bağlı: Google TimesFM 2.5 tahmin modelini ayrı bir Python 3.11 ortamına kurar (bölüm 4e) | Bir kez, isterseniz |
 
 **Güncelleme:** Yeni sürümün iki dosyasını indirip aynı şekilde aynı klasöre kurun. Sizin
 değiştirdiğiniz `settings.py`, `universe.csv`, `events.csv`, `ppk_scenarios.csv` ve
-`Fiyat_Kontrol.xlsx` korunur; `BOND.xlsx`'e hiç dokunulmaz; yeni şablonlar yanlarına `.yeni` uzantısıyla konur (hiç
+`Fiyat_Kontrol.xlsx` korunur; `portfoy.csv`, `ayarlar.json`, `tatiller.csv`, `timesfm_env/` ve `modeller/`
+kurulum paketinde olmadığı için hiç değişmez; `BOND.xlsx`'e hiç dokunulmaz; yeni şablonlar yanlarına `.yeni` uzantısıyla konur (hiç
 değiştirmediğiniz dosyalar yeni sürümle güncellenir).
 
 **Sorun giderme**
@@ -125,7 +132,12 @@ gerekmez). Siyah pencere açık kaldıkça panel çalışır; kapatınca panel d
      kaynakları, sinyaller, gecelik faiz yolu (TLREF, politika faizi ve fonlama çizgileriyle).
    - **Fonlama / taşıma:** fonlama tabanı (TLREF / politika faizi / sabit), ± bp (ör. +100, −100) ve ufuk
      (1 gün, 1 hafta, 1 ay, 3 ay, ilk PPK'ya kadar) girin; her seri için taşıma, kayma, başabaş ve
-     fonlamaya göre ucuz/pahalı anında hesaplanır (bölüm 4d).
+     fonlamaya göre ucuz/pahalı anında hesaplanır (bölüm 4d). Yanında **beklentiye göre** ucuz/pahalı:
+     taşıma + kayma + beklenen eğri hareketi + spread kapanışı; "pahalı ama alınabilir" seriler.
+   - **Eğri tahmini:** vade seçin; geçmiş par getiri ve sonraki 60 iş günü için modellerin yolu ve %10–%90
+     bandı; geri test tablosu (bölüm 4e).
+   - **Portföy:** stoklarınızı girin (sol sütun ISIN, sağ sütun nominal; Excel'den yapıştırılabilir);
+     öneriler, takas fikirleri, DV01 dağılımı, VaR (bölüm 4f).
    - **Eğri ve bulut:** eğri, gecelik forward ve PPK basamakları, vadeye göre belirsizlik, geçmiş.
    - **Rich / cheap:** sıralanabilir, aranabilir tablo ve grafik; yalnızca sinyaller / iyi kotasyon filtresi.
    - **Likit olmayan:** bugün kotasyonu olmayan ya da bayat serilerin adil fiyatı ve %90 bandı.
@@ -142,6 +154,7 @@ gerekmez). Siyah pencere açık kaldıkça panel çalışır; kapatınca panel d
 | Olaylar | `events.csv` | TCMB alımı, Hazine geri alımı/ihracı, rejim değişikliği |
 | PPK | ayarlar + `ppk_scenarios.csv` | PPK karar tarihleri; desk senaryoları (karar, olasılık) |
 | Takvim ve valör | `tatiller.csv` | Resmi tatiller (tam/yarım gün); şimdi çalıştırınca fiyat günü ve valör ne olur |
+| Portföy | `portfoy.csv` | Stoklar: ISIN (ya da BOND.xlsx kimliği) ve nominal TL; eski dosya `portfoy.yedek.csv` |
 | Ayarlar | `ayarlar.json` | Göstergeler, geçmiş gün sayısı, valör gecikmesi, politika faizi, fonlama spread'i ve taşıma ufku, kaynak sırası, kimlik kalıbı, TLREF tickerı, veri temizliği eşikleri, sinyal eşikleri |
 
 Panelde yapılan ayarlar `ayarlar.json`'a yazılır ve `settings.py`'nin üstüne uygulanır;
@@ -229,14 +242,24 @@ Aranan `=`, Yeni değer `=` → **Tümünü Değiştir** (formüller Excel'e yen
 - **Uyum kalitesi kapısı:** eğrisi makul aralık dışına çıkan ya da fiyatlama RMSE'si 100 bp'yi aşan gün
   "kötü" sayılır; spread istatistiğine, z-skora, backtest'e ve Kalman'a girmez. Raporun `Geçmiş_Kalite`
   sayfası (panelde **Veri kalitesi**) kötü günleri ve o gün eğriden en çok sapan 3 seriyi gösterir.
-- **TLREF çıpası çok zayıf:** Eğrinin bugünden ilk PPK'ya kadarki segmenti TLREF'e çok zayıf bağlıdır
-  (`lam_anchor` = 0,0001). TLREF haftalık repo kapalıyken politika faizini değil koridorun üstünü
-  (gecelik borç verme) izler; kısa bonolar da TLREF'ten kalıcı farklı işlem görebilir. İlk segmentte
-  vadesi dolan bono yokken güçlü bir çıpa bu farkı bir sonraki PPK'ya sahte indirim olarak yığardı
-  (sentetik testte gerçek −600 bp baz −130 bp, ilk PPK adımı −170 yerine −765 bp çıkıyordu). Şimdi segment
-  bono varsa veriden, yoksa "sonraki PPK'da değişim yok" önselinden belirlenir; fark **kısa uç bazı**
-  olarak TLREF'e ve politika faizine göre raporlanır. PPK basamaklarına zikzak engelleyen düzgünlük
-  önseli uygulanır (Kalman'da da).
+- **Kısa uç: dinamik çıpa.** Eğrinin bugünden ilk PPK'ya kadarki segmenti TLREF'e değil, **TLREF + son
+  ölçülen baza** bağlanır. Baz, ilk segmentte vadesi dolan bono olan günlerde veriden ölçülür (EWMA) ve
+  bono olmayan günlere taşınır; o günlerde çıpa daha sıkı tutulur. TLREF haftalık repo kapalıyken koridorun
+  üstünü izler, kısa bonolar TLREF'ten kalıcı farklı işlem görür; sabit TLREF çıpası bu farkı sahte PPK
+  indirimi olarak yığıyordu, ağırlık sıfıra yakın çıpa ise günden güne gürültü (−1400 … +250 bp) üretiyordu.
+  Sentetik testte (gerçek baz −600, ilk PPK adımı −170 bp) bono olmayan günlerde baz −606 (std 38), adım
+  −168 (std 43) bulunuyor. Fark **kısa uç bazı** olarak raporlanır; Veri kalitesi sayfası ölçülen günleri
+  ayrı gösterir. PPK basamaklarına zikzak engelleyen düzgünlük önseli uygulanır (Kalman'da da).
+- **Bono (kuponsuz) primi:** Aynı vadede bono (TRB) kuponlu tahvilden (TRT) kalıcı olarak daha düşük getirili
+  işlem görebilir (ör. 10.02.27'de TRB %38,99, TRT %39,52). Eğri bunu bonoların getirisine eklenen tek
+  bir farkla (bp) ayrı tahmin eder; böylece bonolar sürekli "pahalı", kısa TRT'ler sürekli "ucuz" görünmez.
+  Prim günden güne yavaş değişir (önceki günün tahminine bağlı); kısa vadeli kuponlu seri olmayan günlerde
+  dünkü değer taşınır. Sentetik testte gerçek −50 bp prim −48 bp (std 6) bulunuyor; prim yokken ~2 bp.
+  Bugünkü değer Özet'te ve kısa uç bazı grafiğinde.
+- **Alış = satış kotasyonları:** Makası 1 bp'den dar (çoğunlukla sıfır) iki yönlü kotasyon gerçek işlem
+  fiyatı değil değerleme sayılır: eğride ağırlığı 15 bp makaslı bir kotasyonunki kadardır; sinyalin maliyet
+  filtresi de bu makasla çalışır. RichCheap'te "fiyat türü" sütunu.
+- **İhraç öncesi fiyatlar** (ilk ihraç gününden önceki "when-issued" kotasyonlar) eğriye girmez.
 - **Kupon takvimi:** Hazine kuponları 6 ayda bir = **182 günde** bir öder (364 günlük kupon yılı); vadeler
   ve kupon günleri bu yüzden hep çarşambaya denk gelir. Kupon tarihleri vadeden geriye 182'şer gün
   sayılır, işlemiş faiz = dönem kuponu × gün / 182. `5_Kontrol.bat` sonraki kupon tarihini ve işlemiş
@@ -290,6 +313,80 @@ sayfasında spread'e +100 ya da −100 yazınca bütün seriler anında yeniden 
 "Rapor varsayılanı yap" düğmesi spread ve ufku Ayarlar'a yazar; Excel raporunun `Fonlama_Taşıma`
 sayfası ve RichCheap'teki carry sütunları bir sonraki çalıştırmada bu değerlerle hesaplanır.
 Politika faizi Ayarlar'dan girilir (PPK kararından sonra güncelleyin).
+
+**Beklentiye göre (fonlama + eğri beklentisi).** "Şu an pahalı ama yarın daha pahalı olacaksa yine
+alınır" sorusu için tablo dört bileşeni toplar (1 mn TL nominal, ufuk sonu):
+
+| Bileşen | Kaynağı |
+|---|---|
+| taşıma + kayma | eğri olduğu gibi kalırsa (yukarıdaki hesap) |
+| eğri hareketi | seçilen tahmin modelinin o vadedeki beklenen getiri değişimi × süre (bölüm 4e) |
+| spread kapanışı | serinin eğriye göre ucuzluk/pahalılığının geçmiş yarı ömrüyle kapanması (Ayarlar'dan kapatılabilir) |
+| **beklenen** | toplam; işlem maliyetinden (yarım makas × süre) büyükse UCUZ / küçükse PAHALI |
+
+"Pahalı ama alınabilir" = fonlamaya göre PAHALI, beklentiye göre UCUZ. Tahmin modeli geri testte rastgele
+yürüyüşü geçemiyorsa eğri hareketi 0'dır; o zaman yalnız spread kapanışı fark yaratır.
+
+## 4e. Eğri tahmini ve TimesFM
+
+Her gün fiyatlama eğrisinden 3A, 6A, 1Y, 2Y, 3Y, 5Y, 7Y, 9Y par getirileri bir zaman serisi olarak
+tutulur. Modeller:
+
+| Model | Ne varsayar |
+|---|---|
+| Rastgele yürüyüş (RY) | getiri değişmez — "görüş yok" |
+| Vadeli | piyasanın bugün fiyatladığı forward yol gerçekleşir (PPK beklentileri dahil) |
+| Ortalamaya dönüş | son 120 günün AR(1)'i: getiri kendi ortalamasına çekilir |
+| TimesFM 2.5 | Google'ın zaman serisi temel modeli (200M parametre); yalnız serinin geçmişine bakar |
+
+**Geri test:** geçmişte her 2 günde bir, yalnız o güne kadarki veriyle 1, 5, 20 ve 60 iş günü sonrası
+tahmin edilir ve gerçekleşmeyle kıyaslanır. Ölçü: ortalama mutlak hata (bp), **beceri** = 1 − hata /
+RY hatası, yön isabeti. Her ufukta en iyi model, RY'yi en az %3 geçerse seçilir; geçemezse beklenti 0.
+Faiz getirileri kısa vadede çoğunlukla rastgele yürüyüşe yakındır; bunu geçemeyen bir modele güvenmek
+gizli bir faiz görüşü almak olur. Panelde **Eğri tahmini** sayfası, raporda `Tahmin`, `Tahmin_GeriTest`,
+`Tahmin_GeriTest_Vade` sayfaları.
+
+**TimesFM kurulumu (isteğe bağlı):** `6_TimesFM_Kur.bat` (ya da panel → Çalıştır → "TimesFM kurulumu").
+
+- TimesFM Python 3.10+ ister. Anaconda'nız (3.9) bozulmasın diye kurulum klasöründe ayrı bir ortam
+  açılır (`timesfm_env`, conda-forge'dan Python 3.11; conda olmazsa `py -3.11`). PyTorch (CPU) ve
+  `timesfm==2.0.2` kurulur, model ağırlıkları `modeller\timesfm-2.5-200m-pytorch` klasörüne indirilir.
+  Toplam ~3 GB. Silmek için iki klasörü silin.
+- **Lisans:** TimesFM 2.5 ağırlıkları Apache-2.0. TimesFM 3.0 ağırlıkları ticari/üretim kullanımına
+  kapalı olduğu için kullanılmaz; paket 2.0.2'ye sabitlenmiştir.
+- Şirket ağı Hugging Face'i engelliyorsa: https://huggingface.co/google/timesfm-2.5-200m-pytorch
+  adresinden `model.safetensors` ve `config.json` dosyalarını başka bir bilgisayardan indirip
+  `modeller\timesfm-2.5-200m-pytorch` klasörüne koyun ve `6_TimesFM_Kur.bat`'ı yeniden çalıştırın.
+- Kurulunca her eğri çalıştırmasında geri teste ve tahmine otomatik girer (CPU'da ~1 dakika ekler).
+  Ayarlar → Tahmin'den kapatılabilir. Kendi Python 3.10+ ortamınız varsa yolunu "TimesFM Python yolu"na yazın.
+- Dürüst beklenti: TimesFM PPK takvimini, enflasyonu, TCMB/Hazine akışını bilmez. Daha iyi tahmin için en
+  az 1–2 yıl temiz günlük eğri geçmişi, PPK sürpriz geçmişi ve dış değişkenler (swap/OIS eğrisi, kur,
+  CDS) gerekir. Kararı geri test verir.
+
+## 4f. Portföy (stoklar ve al / sat önerileri)
+
+Panel → **Portföy**: sol sütun kâğıt ISIN'i (BOND.xlsx kimliği de olur), sağ sütun nominal TL.
+`25.000.000`, `25mn`, `2,5 milyon` okunur ("10M" belirsiz olduğu için reddedilir). Excel'den iki sütunu
+kopyalayıp yapıştırabilirsiniz. Kaydedince `portfoy.csv`'ye yazılır; güncellemede silinmez.
+
+Son eğri çalıştırmasının verisiyle, panelde seçilen fonlama, ufuk ve tahmin modeliyle:
+
+- **Pozisyon:** piyasa değeri (kirli), ağırlık, DV01 (TL/bp), taşıma + kayma, eğri hareketi, spread
+  kapanışı, beklenen K/Z, risk (1σ), evrendeki sırası.
+- **Öneri:** beklenen K/Z işlem maliyetinin (yarım makas × süre) üstündeyse **ARTIR**, eksi yönde
+  aşıyorsa **AZALT** (model sinyali de SAT ise **SAT**), arada **TUT**.
+- **Takas fikirleri:** elde tutulanı benzer vadede (±%30, en az ±0,75 yıl) DV01'i eşit tutarak (faiz riski
+  değişmeden) beklentisi daha iyi bir seriyle değiştirmek; iki bacağın yarım makası düşüldükten sonra
+  yıllık en az 10 bp (Ayarlar).
+- **Al fikirleri:** portföyde olmayan, beklentiye göre en ucuz 5 seri.
+- **Risk:** toplam DV01, süre, vade kovalarına göre DV01; geçmiş günlük getiri değişimleriyle tarihsel
+  senaryo VaR %95 (1 gün ve ufuk).
+- Eğrinin tamamı fonlamaya göre negatif taşımadaysa her şey AZALT çıkabilir; panel bunu uyarır. O durumda
+  karar eğri beklentisine kalır; stok içindeki göreli tercih için takas tablosuna bakın.
+
+Bu bir karar destek aracıdır: limitler, likidite derinliği, muhasebe sınıfı (AFS/HTM), stopaj ve
+pozisyonun nedeni model dışındadır. Rapora (`Portföy`, `Portföy_Öneriler` sayfaları) ayarlardaki fonlama
+ve ufukla girer.
 
 ---
 
@@ -387,7 +484,9 @@ ile yeniden üretin (`kurulum/dibs_kurulum.py`, `kurulum/Kurulumu_Baslat.bat`).
 | Olaylar, Olay_Birikim | Olay listesi; seri bazında birikmiş TCMB alımı ve serbest dolaşım oranı |
 | Geçmiş_Eğri | Günlük 3A/1Y/2Y/5Y/10Y sıfır faizleri ve uyum hataları |
 | Geçmiş_Kalite | Kötü uyumlu günler, ayıklanan veri hataları, faizden fiyata çevrilen bonolar, en çok sapan seriler |
-| Fonlama_Taşıma | Ayarlardaki fonlama (TLREF + bp) ve ufukla: taşıma, kayma, başabaş, fonlamaya göre ucuz/pahalı |
+| Fonlama_Taşıma | Ayarlardaki fonlama (TLREF + bp) ve ufukla: taşıma, kayma, başabaş, fonlamaya göre ucuz/pahalı; beklenen eğri hareketi, spread kapanışı, beklentiye göre ucuz/pahalı |
+| Tahmin, Tahmin_GeriTest, Tahmin_GeriTest_Vade | Her modelin 1/5/20/60 iş günü sonrası vade dilimi tahmini; geri test (hata, beceri, yön isabeti) |
+| Portföy, Portföy_Öneriler | `portfoy.csv` doluysa: pozisyonlar, öneriler, al ve takas fikirleri |
 | BT_Fiyatlama | Bir-dışarıda testi: Kalman / statik model / sadece eğri / bayat fiyat hatası |
 | BT_Kalibrasyon | Bir gün önceden tahmin bantlarının gerçekleşen kapsama oranı (%50/%68/%90/%95) |
 | BT_Sinyal_* | Sinyal kaynaklarının (olay filtreli/filtresiz) karşılaştırması, seri bazında sonuçlar, duyarlılık, işlem listesi |
@@ -474,7 +573,13 @@ Bunlar gerçek piyasa sonuçları değil, kodun doğru çalıştığını göste
   basamakları %41→31→35 zikzak yapıyordu. Bu sürümde bozuk fiyat 20 gün ayıklandı, sıfır faiz %45'i
   geçmedi, kısa bonoda sapma 2 bp, Kalman basamakları %31,8→31,1→30,7 (baz yakalandı).
 - **Baz testi** (TLREF bonolardan 600 bp yüksek, Kalman kapalı): ilk segmentte bono yokken kısa uç bazı
-  ve ilk PPK adımı — çıpa 0,01 ile −131 / −765 bp, çıpa 0,0001 ile −612 / −160 bp (doğrusu ≈ −600 / −170).
+  ve ilk PPK adımı — çıpa 0,01 ile −131 / −765 bp, çıpa 0,0001 ile −612 / −160 bp; 0.7.0'ın dinamik çıpasıyla
+  −604 (std 36) / −171 (std 43) bp (doğrusu ≈ −600 / −170).
+- **0.7.0 bono primi:** prim yokken statik bir-dışarıda hatası 13,7 bp (0.6.0: 13,8); sentetik bonolara
+  −50 bp prim eklenince model −48 bp buluyor.
+- **Eğri tahmini (geri test):** sentetik piyasada hiçbir model rastgele yürüyüşü belirgin geçemiyor: vadeli
+  model 5 ve 20 günde %2 (eşiğin altında; yön isabeti %62–68), ortalamaya dönüş 60 günde %5. Yani çoğu ufukta
+  "görüş yok" seçiliyor — tasarım gereği. Gerçek veride sonucu `Tahmin_GeriTest` gösterecek.
 - **Olay filtresi:** Sentetik piyasada TCMB alımının etkisi birkaç günde söndüğü için SAT
   engelinin katkısı sınırlı çıktı. Gerçek veride Merkez aynı seriyi tekrar tekrar alıyorsa
   sonuç farklı olabilir; `BT_Sinyal_Kaynaklar` sayfasında `pc` ile `pc+olay` satırlarını kıyaslayın.
@@ -485,6 +590,10 @@ Bunlar gerçek piyasa sonuçları değil, kodun doğru çalıştığını göste
   eklenmeli. Hükümetin ilan ettiği ek idari izin günleri piyasa tatili değilse eklenmemeli.
 - Fonlama analizi seriyi tek başına (outright) değerlendirir; fonlama oranı ufuk boyunca sabit kabul
   edilir (PPK'da fonlamanın değişmesi henüz hesaba girmiyor).
+- Eğri tahmini yalnız eğrinin kendi geçmişini kullanır; TimesFM gerçek ağırlıklarla bu ortamda
+  denenemedi (Hugging Face erişimi yoktu): kurulum, veri alışverişi ve çıktı biçimi gerçek `timesfm` 2.0.2
+  paketiyle doğrulandı, tahmin kalitesini sizin verinizdeki geri test gösterecek.
+- Portföy analizi limit, likidite derinliği ve muhasebe sınıfını bilmez; VaR doğrusal (DV01) yaklaşımdır.
 - Geçmiş günlerde kaynak seçimi (ISL1 → BGN → BVAL) yaklaşıktır: BDH'de `LAST_UPDATE_DT` olmadığı için
   "bugün güncellenmiş" yerine "önceki günden taşınmamış" ölçütü kullanılır. Bugünkü seçim kesindir.
 - TCMB alım duyuruları `events.csv`'ye elle girilir; haber akışından otomatik çekme henüz yok.

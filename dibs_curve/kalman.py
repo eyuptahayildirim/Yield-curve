@@ -76,6 +76,12 @@ class KFDay:
     observed: np.ndarray
 
 
+def _anc(snap):
+    """Kalman'ın TLREF sözde ölçümü: pipeline doldurduysa TLREF + son ölçülen kısa uç bazı."""
+    a = getattr(snap, "anchor_fit", None)
+    return a if a is not None else snap.anchor_cont
+
+
 class KalmanCurve:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -131,7 +137,7 @@ class KalmanCurve:
     def init(self, snap: Snapshot, static_fit) -> KFState:
         cfg = self.cfg
         bounds, knots = self.fitter.layout(snap)
-        loc = self._locations(bounds, knots, snap.anchor_cont)
+        loc = self._locations(bounds, knots, _anc(snap))
         theta = np.asarray(static_fit.params, dtype=float).copy()
         if len(theta) != len(loc):
             raise ValueError("Kalman başlangıcı: parametre boyutu uyuşmuyor")
@@ -143,8 +149,8 @@ class KalmanCurve:
         P[:p, :p] = (cfg.kf_init_bp / 1e4) ** 2 * self._corr(loc)
         P[p:p + m, p:p + m] = np.eye(m) * (cfg.kf_spread_init_bp / 1e4) ** 2
         P[p + m:, p + m:] = np.eye(m) * (cfg.kf_dev_sd_bp / 1e4) ** 2
-        curve = self._curve(theta, bounds, knots, snap.anchor_cont)
-        return KFState(date=snap.date, settle=snap.settle, bounds=bounds, knots=knots, anchor=snap.anchor_cont,
+        curve = self._curve(theta, bounds, knots, _anc(snap))
+        return KFState(date=snap.date, settle=snap.settle, bounds=bounds, knots=knots, anchor=_anc(snap),
                        theta=theta, isins=list(snap.isins), s=s0, P=P, curve=curve)
 
     # ------------------------------------------------------------------ tahmin
@@ -167,7 +173,7 @@ class KalmanCurve:
                            & (events.df["date"] <= snap.date)]
             regime_hit = len(rs) > 0
         bounds, knots = self.fitter.layout(snap)
-        loc = self._locations(bounds, knots, snap.anchor_cont)
+        loc = self._locations(bounds, knots, _anc(snap))
         dt = (snap.settle - prev.settle).days / 365.0
         nbd = max(int(np.busday_count(prev.date.date(), snap.date.date())), 1)
 
@@ -237,7 +243,7 @@ class KalmanCurve:
             Pss[idx_mu, idx_mu] += (cfg.kf_regime_bp / 1e4) ** 2 * regime_hit_mask(isins)
         P[p:, p:] = Pss
         P = 0.5 * (P + P.T)
-        return dict(bounds=bounds, knots=knots, anchor=snap.anchor_cont, theta=theta_pred, s=s_pred, P=P,
+        return dict(bounds=bounds, knots=knots, anchor=_anc(snap), theta=theta_pred, s=s_pred, P=P,
                     isins=isins, p=p)
 
     # ------------------------------------------------------------------ güncelleme
