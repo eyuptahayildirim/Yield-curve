@@ -157,6 +157,9 @@ gerekmez). Siyah pencere açık kaldıkça panel çalışır; kapatınca panel d
 | Portföy | `portfoy.csv` | Stoklar: ISIN (ya da BOND.xlsx kimliği) ve nominal TL; eski dosya `portfoy.yedek.csv` |
 | Ayarlar | `ayarlar.json` | Göstergeler, geçmiş gün sayısı, valör gecikmesi, politika faizi, fonlama spread'i ve taşıma ufku, kaynak sırası, kimlik kalıbı, TLREF tickerı, veri temizliği eşikleri, sinyal eşikleri |
 
+Ayarlar sayfasında bir alanı değiştirince alttaki çubukta "N değişiklik kaydedilmedi" görünür; **Ayarları
+kaydet** (ya da Enter) ile kaydedilir, onay mesajı neyin kaydedildiğini yazar. Sayılarda virgül de nokta da
+olur (`37,5` = `37.5`, `0,0001`); geçersiz alan kırmızı olur ve kaydı engeller.
 Panelde yapılan ayarlar `ayarlar.json`'a yazılır ve `settings.py`'nin üstüne uygulanır;
 `settings.py`'ye elle dokunmak gerekmez. Bir alanı "varsayılana dön" ile `settings.py` değerine
 geri alabilirsiniz. Değişiklikler bir sonraki çalıştırmada geçerli olur.

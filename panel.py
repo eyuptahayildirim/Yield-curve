@@ -35,6 +35,8 @@ OUT_SYN = ROOT / "output_synthetic"
 LOG_FILE = OUT / "son_calisma.log"
 sys.path.insert(0, str(ROOT))
 
+from dibs_curve.ayarlar import parse_number  # noqa: E402  (Türkçe/İngilizce sayı yazımı)
+
 JOBS = {
     "egri": ("Bloomberg: eğri + rapor (tam)", ["run_bloomberg.py"],
              "Fiyatları çeker (ISL1 → BGN → BVAL), eğriyi ve bulutu kurar, rich/cheap, likit olmayan fiyatlar, "
@@ -301,8 +303,10 @@ def olaylar_kaydet(data: dict) -> str:
             raise ValueError(f"Bilinmeyen olay türü: {r.get('type')}")
         for k in ("amount_mn", "yield_pct"):
             if str(r.get(k) or "").strip():
-                float(str(r[k]).replace(",", "."))
-                r[k] = str(r[k]).replace(",", ".")
+                try:
+                    r[k] = repr(parse_number(r[k]))
+                except ValueError:
+                    raise ValueError(f"{r['date']}: '{r[k]}' sayı olarak okunamadı ({k})")
         rows.append(r)
     rows.sort(key=lambda r: r["date"])
     comments, _ = _read_csv(ROOT / "events.csv", EVENT_COLS)
@@ -321,10 +325,14 @@ def senaryolar_kaydet(data: dict) -> str:
         if not str(r.get("ppk_date") or "").strip():
             continue
         dt.date.fromisoformat(str(r["ppk_date"])[:10])
-        float(str(r.get("change_bp")).replace(",", "."))
-        r["change_bp"] = str(r["change_bp"]).replace(",", ".")
+        try:
+            r["change_bp"] = repr(parse_number(r.get("change_bp")))
+        except ValueError:
+            raise ValueError(f"{r['ppk_date']}: değişim '{r.get('change_bp')}' sayı olarak okunamadı")
         if str(r.get("prob") or "").strip():
-            p = float(str(r["prob"]).replace(",", "."))
+            p = parse_number(r["prob"])
+            if p > 1 and p <= 100:  # %25 yazıldıysa
+                p = p / 100.0
             if not 0 <= p <= 1:
                 raise ValueError("Olasılık 0 ile 1 arasında olmalı")
             r["prob"] = str(p)
@@ -348,7 +356,7 @@ def fonlama(q: dict) -> dict:
         v = (q.get(k) or [None])[0]
         if v in (None, ""):
             return default
-        return float(str(v).replace(",", ".").replace("+", ""))
+        return parse_number(v)
 
     base = (q.get("taban") or ["tlref"])[0]
     model = (q.get("model") or [None])[0] or None
@@ -379,7 +387,7 @@ def portfoy(q: dict) -> dict:
         v = (q.get(k) or [None])[0]
         if v in (None, ""):
             return default
-        return float(str(v).replace(",", ".").replace("+", ""))
+        return parse_number(v)
 
     s = _settings()
     from dibs_curve.ayarlar import apply_overrides
@@ -419,14 +427,20 @@ def takvim_kaydet(data: dict) -> str:
 
 
 def ayarlar_kaydet(data: dict) -> str:
-    from dibs_curve.ayarlar import FILE, load, save
+    from dibs_curve.ayarlar import FILE, LABELS, load, merge_and_save
 
-    cur = load()
-    for k in data.get("sifirla") or []:
-        cur.pop(k, None)
-    cur.update(data.get("degerler") or {})
-    clean = save(cur, FILE)
-    return f"Ayarlar kaydedildi ({len(clean)} alan panelden değiştirilmiş)"
+    reset = list(data.get("sifirla") or [])
+    clean, changed, dropped = merge_and_save(load(), data.get("degerler") or {}, reset, FILE)
+
+    def show(v):
+        return ", ".join(map(str, v)) if isinstance(v, list) else str(v).replace(".", ",") if isinstance(v, float) else str(v)
+
+    parts = [f"{LABELS.get(k, k)} = {show(v)}" for k, v in changed.items()]
+    parts += [f"{LABELS.get(k, k)} varsayılana döndü" for k in reset]
+    msg = ("Kaydedildi: " + "; ".join(parts)) if parts else "Değişiklik yok"
+    if dropped:
+        msg += f" (eski geçersiz ayar atıldı: {', '.join(LABELS.get(k, k) for k in dropped)})"
+    return msg + ". Bir sonraki çalıştırmada geçerli."
 
 
 # ====================================================================== HTTP

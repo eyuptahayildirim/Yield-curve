@@ -82,11 +82,43 @@ def load(path: Path = FILE) -> dict:
         return {}
 
 
+def parse_number(v) -> float:
+    """Türkçe ve İngilizce yazımı okur: '37,5', '37.5', '0,0001', '1.500' (bin beş yüz), '1.234,5',
+    '1,234.5', '+100', '−100', '%36', '25 bp'. Okunamazsa ValueError."""
+    if isinstance(v, bool):
+        raise ValueError("sayı değil")
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip().lower().replace("\u2212", "-").replace("\u00a0", "").replace(" ", "")
+    for junk in ("%", "bp", "tl", "+"):
+        s = s.replace(junk, "")
+    if not s:
+        raise ValueError("boş")
+    neg = s.startswith("-")
+    s = s.lstrip("-")
+    if "." in s and "," in s:  # sondaki ayırıcı ondalık
+        dec = "." if s.rfind(".") > s.rfind(",") else ","
+        s = s.replace("," if dec == "." else ".", "").replace(dec, ".")
+    elif "," in s:
+        s = s.replace(",", "") if s.count(",") > 1 else s.replace(",", ".")
+    elif s.count(".") > 1:
+        s = s.replace(".", "")
+    elif "." in s:
+        whole, frac = s.split(".")
+        if len(frac) == 3 and whole not in ("", "0"):  # 1.500 = bin beş yüz (Türkçe binlik)
+            s = whole + frac
+    x = float(s)
+    return -x if neg else x
+
+
 def _coerce(kind: str, v):
     if kind == "int":
-        return int(float(v))
+        x = parse_number(v)
+        if abs(x - round(x)) > 1e-9:
+            raise ValueError("tam sayı olmalı")
+        return int(round(x))
     if kind == "float":
-        return float(v)
+        return parse_number(v)
     if kind == "bool":
         if isinstance(v, str):
             return v.strip().lower() in ("1", "true", "evet", "açık", "on", "yes")
@@ -116,13 +148,34 @@ def validate(values: dict) -> dict:
             out[k] = _coerce(kinds[k], v)
         except Exception as e:
             label = next(f[1] for f in FIELDS if f[0] == k)
-            raise ValueError(f"{label}: geçersiz değer ({v!r})") from e
+            raise ValueError(f"{label}: geçersiz değer ({v!r}) — sayılarda virgül ya da nokta kullanabilirsiniz") from e
     if "price_sources" in out and not out["price_sources"]:
         raise ValueError("Fiyat kaynağı sırası boş olamaz")
     for k in ("sec_template", "excel_sec_template"):
         if k in out and "{id}" not in out[k] and "{isin}" not in out[k]:
             raise ValueError(f"{k}: kalıpta {{id}} olmalı")
     return out
+
+
+LABELS = {f[0]: f[1] for f in FIELDS}
+
+
+def merge_and_save(stored: dict, incoming: dict, reset: list | None = None, path: Path = FILE) -> tuple[dict, dict, list]:
+    """Panelden gelen değerleri doğrular (hatalıysa ValueError, alan adıyla) ve kayıtlı değerlerin üstüne
+    yazar. Kayıtlı değerlerden artık geçersiz olanlar (eski sürüm vb.) kaydı engellemez, atılır.
+    Döner: (kaydedilen tümü, bu kez değişen, atılan eski alanlar)."""
+    new = validate(incoming or {})
+    keep, dropped = {}, []
+    for k, v in stored.items():
+        if k in (reset or []):
+            continue
+        try:
+            keep.update(validate({k: v}))
+        except ValueError:
+            dropped.append(k)
+    changed = {k: v for k, v in new.items() if keep.get(k) != v}
+    keep.update(new)
+    return save(keep, path), changed, dropped
 
 
 def save(values: dict, path: Path = FILE) -> dict:

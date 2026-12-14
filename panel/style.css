@@ -186,3 +186,11 @@ td.del { width: 34px; }
 .fon-form input, .fon-form select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
 .chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .fsep2 { width: 1px; height: 26px; background: var(--line); }
+
+/* ayarlar: kaydedilmemiş değişiklik çubuğu ve alan durumları */
+.savebar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+           background: var(--card); border-radius: var(--radius); box-shadow: 0 -4px 18px rgba(15, 39, 66, 0.12); }
+.savebar .neg { color: var(--red); font-weight: 600; }
+.savebar .warnc { color: var(--amber); font-weight: 600; }
+input.dirty { border-color: var(--amber) !important; background: #fffbeb; }
+input.invalid { border-color: var(--red) !important; background: #fef2f2; }

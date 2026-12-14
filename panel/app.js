@@ -459,8 +459,8 @@ VIEWS.ppk = async (v) => {
   const body = h("tbody");
   const drawRows = () => body.replaceChildren(...rows.map((r, i) => h("tr", {},
     h("td", {}, h("input", { type: "date", value: r.ppk_date, onchange: (e) => (r.ppk_date = e.target.value) })),
-    h("td", {}, h("input", { type: "number", step: "25", value: r.change_bp, onchange: (e) => (r.change_bp = e.target.value) })),
-    h("td", {}, h("input", { type: "number", step: "0.05", min: "0", max: "1", value: r.prob, onchange: (e) => (r.prob = e.target.value) })),
+    h("td", {}, numInput({ value: r.change_bp, placeholder: "ör. -250", oninput: (e) => (r.change_bp = e.target.value) })),
+    h("td", {}, numInput({ value: r.prob, placeholder: "ör. 0,25", oninput: (e) => (r.prob = e.target.value) })),
     h("td", { class: "del" }, h("button", { class: "btn small danger", onclick: () => { rows.splice(i, 1); drawRows(); } }, "×")))));
   drawRows();
   v.append(card("Desk PPK senaryoları (ppk_scenarios.csv)", "Her toplantı için olası kararlar (bp) ve olasılıkları. Olasılık boşsa piyasa-ima olasılıkları hesaplanır. Dosya boşsa sürpriz ızgarası kullanılır.",
@@ -574,9 +574,9 @@ VIEWS.fonlama = (v) => {
   const kp = h("div", { class: "kpis" });
   const [cbx, cc] = canvasBox();
   let timer = null;
-  const spreadIn = h("input", { type: "number", step: "25", value: f.spread, style: "width:110px", oninput: (e) => { f.spread = e.target.value; later(); } });
-  const ufukIn = h("input", { type: "number", step: "1", min: "1", value: f.ufuk, style: "width:90px", oninput: (e) => { f.ufuk = e.target.value; later(); } });
-  const oranIn = h("input", { type: "number", step: "0.25", value: f.oran, placeholder: "% basit", style: "width:110px", oninput: (e) => { f.oran = e.target.value; later(); } });
+  const spreadIn = numInput({ value: f.spread, style: "width:110px", oninput: (e) => { f.spread = e.target.value; later(); } });
+  const ufukIn = numInput({ value: f.ufuk, style: "width:90px", oninput: (e) => { f.ufuk = e.target.value; later(); } });
+  const oranIn = numInput({ value: f.oran, placeholder: "% basit", style: "width:110px", oninput: (e) => { f.oran = e.target.value; later(); } });
   const oranBox = h("label", { style: f.taban === "sabit" ? "" : "display:none" }, "oran ", oranIn);
   const tabanSel = h("select", { onchange: (e) => { f.taban = e.target.value; oranBox.style.display = f.taban === "sabit" ? "" : "none"; later(); } },
     [["tlref", `TLREF (%${inp.tlref_pct != null ? NF[2].format(inp.tlref_pct) : "-"})`], ["politika", `Politika faizi (%${inp.politika_pct != null ? NF[2].format(inp.politika_pct) : "-"})`], ["sabit", "Sabit oran"]]
@@ -803,11 +803,11 @@ VIEWS.portfoy = async (v) => {
   const res = h("div", { class: "grid" });
   let timer = null;
   const later = (ms = 350) => { clearTimeout(timer); timer = setTimeout(calc, ms); };
-  const spreadIn = h("input", { type: "number", step: "25", value: f.spread, style: "width:100px", oninput: (e) => { f.spread = e.target.value; later(); } });
-  const ufukIn = h("input", { type: "number", step: "1", min: "1", value: f.ufuk, style: "width:80px", oninput: (e) => { f.ufuk = e.target.value; later(); } });
+  const spreadIn = numInput({ value: f.spread, style: "width:100px", oninput: (e) => { f.spread = e.target.value; later(); } });
+  const ufukIn = numInput({ value: f.ufuk, style: "width:80px", oninput: (e) => { f.ufuk = e.target.value; later(); } });
   const tabanSel = h("select", { onchange: (e) => { f.taban = e.target.value; later(0); } },
     [["tlref", "TLREF"], ["politika", "Politika faizi"], ["sabit", "Sabit oran"]].map(([k2, l]) => h("option", { value: k2, selected: f.taban === k2 }, l)));
-  const oranIn = h("input", { type: "number", step: "0.25", value: f.oran, placeholder: "sabit % basit", style: "width:110px", oninput: (e) => { f.oran = e.target.value; later(); } });
+  const oranIn = numInput({ value: f.oran, placeholder: "sabit % basit", style: "width:110px", oninput: (e) => { f.oran = e.target.value; later(); } });
   v.append(card("Analiz ayarları", "Fonlama ve ufuk Fonlama sayfasıyla ortaktır. Eğri beklentisi: Eğri tahmini sayfasındaki geri teste göre seçilir; isterseniz elle seçin.",
     h("div", { class: "fon-form" }, h("label", {}, "Fonlama ", tabanSel), h("label", {}, "± bp ", spreadIn), h("label", {}, "oran ", oranIn),
       h("label", {}, "Ufuk (gün) ", ufukIn), h("label", {}, "Eğri beklentisi ", modelSelect(f, () => later(0))),
@@ -968,8 +968,8 @@ VIEWS.olaylar = async (v) => {
     h("td", {}, h("input", { type: "date", value: r.date, onchange: (e) => (r.date = e.target.value) })),
     h("td", {}, h("input", { type: "text", value: r.isin, placeholder: "boş = tüm seriler", onchange: (e) => (r.isin = e.target.value.trim()) })),
     h("td", {}, h("select", { onchange: (e) => (r.type = e.target.value) }, types.map((t) => h("option", { value: t, selected: r.type === t }, t)))),
-    h("td", {}, h("input", { type: "number", step: "0.1", value: r.amount_mn, onchange: (e) => (r.amount_mn = e.target.value) })),
-    h("td", {}, h("input", { type: "number", step: "0.01", value: r.yield_pct, onchange: (e) => (r.yield_pct = e.target.value) })),
+    h("td", {}, numInput({ value: r.amount_mn, oninput: (e) => (r.amount_mn = e.target.value) })),
+    h("td", {}, numInput({ value: r.yield_pct, placeholder: "ör. 39,5", oninput: (e) => (r.yield_pct = e.target.value) })),
     h("td", {}, h("input", { type: "text", value: r.note, onchange: (e) => (r.note = e.target.value) })),
     h("td", { class: "del" }, h("button", { class: "btn small danger", onclick: () => { rows.splice(i, 1); draw(); } }, "×")))));
   draw();
@@ -984,31 +984,67 @@ VIEWS.olaylar = async (v) => {
       } }, "Kaydet"))));
 };
 
+// sayı kutuları: tarayıcının number alanı Türkçe virgülü düşürüyor ("37,5" -> 375); metin kutusu + sunucuda okuma
+const NUM_OK = /^\s*[-+\u2212]?\s*%?\s*[\d.,]+(e-?\d+)?\s*(%|bp)?\s*$/i;
+function numInput(attrs) { return h("input", { type: "text", inputmode: "decimal", autocomplete: "off", ...attrs }); }
+
 VIEWS.ayarlar = (v) => {
   const F = (S.durum?.ayarlar || []).filter((f) => f.key !== "ppk_dates");
   const groups = [...new Set(F.map((f) => f.group))];
-  const vals = {}, reset = new Set();
+  const vals = {}, reset = new Set(), bad = new Set();
   const toText = (f, x) => (Array.isArray(x) ? x.join(", ") : x ?? "");
+  const status = h("span", { class: "muted" }, "Değişiklik yok");
+  const saveBtn = h("button", { class: "btn primary", disabled: true, onclick: () => save() }, "Ayarları kaydet");
+  const undoBtn = h("button", { class: "btn", disabled: true, onclick: () => render() }, "Vazgeç");
+  const refresh = () => {
+    const n = Object.keys(vals).length + reset.size;
+    if (bad.size) { status.className = "neg"; status.textContent = `Geçersiz değer: ${[...bad].map((k) => F.find((f) => f.key === k)?.label || k).join(", ")}`; }
+    else { status.className = n ? "warnc" : "muted"; status.textContent = n ? `${n} değişiklik kaydedilmedi` : "Değişiklik yok"; }
+    saveBtn.disabled = !n || bad.size > 0;
+    undoBtn.disabled = !n;
+  };
+  const mark = (f, inp, raw) => {
+    const orig = toText(f, f.value);
+    if (String(raw) === String(orig)) delete vals[f.key]; else vals[f.key] = raw;
+    const isNum = f.type === "int" || f.type === "float";
+    const invalid = isNum && String(raw).trim() !== "" && !NUM_OK.test(String(raw));
+    inp.classList.toggle("invalid", invalid);
+    inp.classList.toggle("dirty", f.key in vals);
+    if (invalid) bad.add(f.key); else bad.delete(f.key);
+    refresh();
+  };
+  async function save() {
+    if (bad.size) return toast(status.textContent, true);
+    try {
+      const r = await api("/api/ayarlar", { degerler: vals, sifirla: [...reset] });
+      toast(r.mesaj);
+      await loadDurum(); render();
+    } catch (e) { toast(e.message, true); }
+  }
   for (const g of groups) {
     const grid = h("div", { class: "form-grid" });
     for (const f of F.filter((x) => x.group === g)) {
       let inp;
-      if (f.type === "bool") inp = h("input", { type: "checkbox", checked: !!f.value, onchange: (e) => (vals[f.key] = e.target.checked) });
-      else inp = h("input", { type: f.type === "int" || f.type === "float" ? "number" : "text", step: f.type === "float" ? "any" : "1",
-                              value: toText(f, f.value), onchange: (e) => (vals[f.key] = e.target.value) });
+      const isNum = f.type === "int" || f.type === "float";
+      if (f.type === "bool") inp = h("input", { type: "checkbox", checked: !!f.value, onchange: (e) => {
+        if (e.target.checked === !!f.value) delete vals[f.key]; else vals[f.key] = e.target.checked; refresh(); } });
+      else {
+        inp = (isNum ? numInput : (a) => h("input", { type: "text", ...a }))({
+          value: toText(f, f.value), placeholder: isNum ? "ör. 37,5" : null,
+          oninput: (e) => mark(f, e.target, e.target.value),
+          onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); mark(f, e.target, e.target.value); save(); } } });
+      }
       const def = toText(f, f.default);
       grid.append(h("label", {}, f.label, f.overridden ? h("span", { class: "badge" }, "panelden") : null),
         h("div", {}, inp, h("div", { class: "help" }, f.help, def !== "" ? ` Varsayılan (settings.py): ${def}.` : "",
-          f.overridden ? h("a", { href: "#", style: "margin-left:8px", onclick: (e) => { e.preventDefault(); reset.add(f.key); delete vals[f.key];
-            inp.value = def; if (f.type === "bool") inp.checked = !!f.default; toast("Kaydedince varsayılana döner"); } }, "varsayılana dön") : null)));
+          f.overridden ? h("a", { href: "#", style: "margin-left:8px", onclick: (e) => { e.preventDefault(); reset.add(f.key); delete vals[f.key]; bad.delete(f.key);
+            if (f.type === "bool") inp.checked = !!f.default; else { inp.value = def; inp.classList.remove("invalid"); }
+            refresh(); toast("Kaydedince varsayılana döner"); } }, "varsayılana dön") : null)));
     }
     v.append(card(g, null, grid));
   }
-  v.append(h("div", { class: "row-actions" }, h("span", { class: "spacer" }),
-    h("button", { class: "btn primary", onclick: async () => {
-      try { toast((await api("/api/ayarlar", { degerler: vals, sifirla: [...reset] })).mesaj); await loadDurum(); render(); } catch (e) { toast(e.message, true); }
-    } }, "Ayarları kaydet")));
-  v.append(h("div", { class: "muted", style: "font-size:12px" }, "Ayarlar kurulum klasöründeki ayarlar.json'a yazılır ve settings.py'nin üstüne uygulanır. Bir sonraki çalıştırmada geçerli olur."));
+  v.prepend(h("div", { class: "muted", style: "font-size:12.5px" }, "Bir alanı değiştirin, alttaki çubuktan (ya da Enter ile) kaydedin. Sayılarda virgül ya da nokta kullanılabilir (37,5 = 37.5). Ayarlar kurulum klasöründeki ayarlar.json'a yazılır, settings.py'nin üstüne uygulanır ve bir sonraki çalıştırmada geçerli olur."));
+  v.append(h("div", { class: "savebar" }, status, h("span", { class: "spacer" }), undoBtn, saveBtn));
 };
 
 VIEWS.calistir = (v) => {
