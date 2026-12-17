@@ -51,7 +51,7 @@ class LiveRunner:
             self.state_path = self.out / "live_state.pkl"
         self.fresh = fresh
         self.engine = self._load_engine()
-        self.history = history if history is not None else pd.DataFrame(columns=["bid", "ask"])
+        self.history = history if history is not None else pd.DataFrame(columns=["bid", "ask"], dtype=float)
         self.buf: list[tuple] = []        # bu dakikanın kotasyonları
         self.cur_minute = None
         self.live_ticks: list[pd.DataFrame] = []
@@ -60,6 +60,7 @@ class LiveRunner:
         self.last_quote: tuple | None = None
         self.last_p_up = float("nan")
         self._last_write = 0.0
+        self.max_stale_min = 15          # bu kadar dakika fiyat gelmezse (piyasa kapalı) bar üretme
         self.chart = self._history_chart()   # son 24 saatin 1 dk mid mumları: [ts, o, h, l, c]
 
     # ------------------------------------------------------------ oturum (panel ekranı)
@@ -184,11 +185,29 @@ class LiveRunner:
                 w.writerow(["timestamp_utc", *TICK_COLS])
             w.writerow([ts.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3], *[q.get(c, "") for c in TICK_COLS]])
 
-    def on_quote(self, ts: pd.Timestamp, q: dict) -> None:
+    def _clock(self, ts: pd.Timestamp) -> None:
+        """Dakika değiştiyse barı kapat. O dakikada hiç yeni fiyat gelmediyse son kotasyonla
+        (fiyat sabit) bar üretilir; böylece seyrek kotasyonda da model her dakika çalışır."""
         minute = ts.floor("min")
-        if self.cur_minute is not None and minute > self.cur_minute and self.buf:
+        if self.cur_minute is None:
+            self.cur_minute = minute
+            return
+        if minute <= self.cur_minute:
+            return
+        if not self.buf and self.last_quote is not None and (ts - self.last_quote[0]) <= pd.Timedelta(minutes=self.max_stale_min):
+            lt, bid, ask = self.last_quote
+            self.buf.append((self.cur_minute + pd.Timedelta(seconds=59), {"bid": bid, "ask": ask}))
+        if self.buf:
             self._close_bar()
         self.cur_minute = minute
+
+    def on_quote(self, ts: pd.Timestamp, q: dict | None) -> None:
+        """q=None: kaynaktan kalp atışı (yeni fiyat yok); yalnızca saat ilerler."""
+        self._clock(ts)
+        if q is None:
+            if self.session and self.last_quote is not None:
+                self._write_status()
+            return
         self.buf.append((ts, {k: q[k] for k in TICK_COLS if k in q and q[k] is not None}))
         if self.persist:
             self._save_tick(ts, q)
@@ -222,7 +241,9 @@ class LiveRunner:
         self.live_ticks.append(df)
         self._add_chart_bar(df)
         cfg = self.cfg
-        ticks = pd.concat([self.history, *self.live_ticks]).sort_index()
+        parts = [x for x in (self.history, *self.live_ticks) if x is not None and len(x)]
+        ticks = pd.concat(parts).sort_index()
+        ticks[["bid", "ask"]] = ticks[["bid", "ask"]].astype(float)
         start = ticks.index[-1] - pd.Timedelta(days=cfg.live.history_days)
         ticks = ticks[ticks.index >= start]
         bars = to_bars(ticks, cfg.data)

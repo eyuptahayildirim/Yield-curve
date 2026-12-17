@@ -165,58 +165,157 @@ def fetch_history(out_dir: str, days: int = 120, ticker: str = "EURUSD Curncy", 
 
 
 # ---------------------------------------------------------------- canlı kaynaklar
+def _num(v):
+    """Excel/Bloomberg hücre değeri → float. '1,0716' gibi Türkçe ondalığı da okur;
+    '#N/A Requesting Data...' gibi metinler None döner."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v) if v == v else None
+    try:
+        return float(str(v).strip().replace(" ", "").replace(",", "."))
+    except ValueError:
+        return None
+
+
+_ALIAS = {"bid": "bid", "px_bid": "bid", "ask": "ask", "px_ask": "ask",
+          "last": "last", "last_price": "last", "px_last": "last", "mid": "mid", "px_mid": "mid",
+          "bid_size": "bid_size", "ask_size": "ask_size"}
+
+
+def complete_quote(q: dict, pip: float = 1e-4) -> dict | None:
+    """bid/ask yoksa PX_LAST (ya da mid) etrafında 1 pip spread varsayar. Fiyat hiç yoksa None."""
+    q = dict(q)
+    bid, ask = q.get("bid"), q.get("ask")
+    if bid and ask and ask > bid > 0:
+        return q
+    ref = q.get("last") or q.get("mid") or ((bid + ask) / 2 if bid and ask else None) or bid or ask
+    if not ref or ref <= 0:
+        return None
+    q["bid"], q["ask"] = ref - pip / 2, ref + pip / 2
+    q["tahmini_spread"] = 1.0
+    return q
+
+
+# Kaynaklar fiyat gelmese de en geç `heartbeat` saniyede bir (zaman, None) üretir:
+# böylece dakika barı, yeni kotasyon beklemeden saatinde kapanır ve model sinyal üretir.
 class BlpapiLive:
-    """//blp/mktdata aboneliği. Her güncellemede (ts, {bid, ask, last, bid_size, ask_size}) üretir."""
+    """//blp/mktdata aboneliği (BID, ASK, LAST_PRICE / PX_LAST). Her güncellemede (ts, kotasyon) üretir."""
 
-    def __init__(self, ticker: str = "EURUSD Curncy"):
-        self.ticker = ticker
+    FIELDS = ["BID", "ASK", "LAST_PRICE", "PX_LAST", "BID_SIZE", "ASK_SIZE"]
 
-    def __iter__(self) -> Iterator[tuple[pd.Timestamp, dict]]:
+    def __init__(self, ticker: str = "EURUSD Curncy", log=print):
+        self.ticker, self.log = ticker, log
+
+    def __iter__(self) -> Iterator[tuple[pd.Timestamp, dict | None]]:
         blpapi = _blpapi()
         s = _session("//blp/mktdata")
         subs = blpapi.SubscriptionList()
-        subs.add(self.ticker, LIVE_FIELDS, "", blpapi.CorrelationId(self.ticker))
+        subs.add(self.ticker, self.FIELDS, "", blpapi.CorrelationId(self.ticker))
         s.subscribe(subs)
         q: dict = {}
+        n = 0
         try:
             while True:
                 ev = s.nextEvent(1000)
-                if ev.eventType() != blpapi.Event.SUBSCRIPTION_DATA:
+                et = ev.eventType()
+                if et == blpapi.Event.SUBSCRIPTION_STATUS:
+                    for msg in ev:
+                        t = str(msg.messageType())
+                        if t != "SubscriptionStarted":
+                            self.log(f"[Bloomberg] {t}: {msg}")
+                    yield pd.Timestamp.now(tz="UTC"), None
+                    continue
+                if et != blpapi.Event.SUBSCRIPTION_DATA:
+                    yield pd.Timestamp.now(tz="UTC"), None     # zaman aşımı: kalp atışı
                     continue
                 for msg in ev:
-                    for f in LIVE_FIELDS:
+                    for f in self.FIELDS:
                         if msg.hasElement(f):
                             try:
-                                q[f.lower().replace("last_price", "last")] = msg.getElementAsFloat(f)
+                                v = msg.getElementAsFloat(f)
                             except Exception:
-                                pass
-                if "bid" in q and "ask" in q:
-                    yield pd.Timestamp.now(tz="UTC"), dict(q)
+                                continue
+                            if v == v and v != 0:
+                                q[_ALIAS[f.lower()]] = v
+                full = complete_quote(q)
+                if full:
+                    n += 1
+                    if n == 1:
+                        self.log(f"[Bloomberg] ilk kotasyon: {', '.join(f'{k}={v:g}' for k, v in q.items())}")
+                    yield pd.Timestamp.now(tz="UTC"), full
+                else:
+                    yield pd.Timestamp.now(tz="UTC"), None
         finally:
             s.stop()
 
 
 class ExcelLive:
-    """Açık Excel'deki BDP hücrelerini okur (xlwings, Windows). Şablondaki 'Canli' sayfası: A=alan, B=değer."""
+    """Açık Excel'deki BDP hücrelerini okur (xlwings, Windows). Şablondaki 'Canli' sayfası: A=alan, B=değer.
 
-    def __init__(self, book: str, sheet: str = "Canli", poll_seconds: float = 1.0):
-        self.book, self.sheet, self.poll = book, sheet, poll_seconds
+    A sütunundaki ad bid/ask/last ya da Bloomberg alan adı (BID, ASK, PX_LAST, LAST_PRICE) olabilir.
+    Değer değişmese de her okumada kotasyon üretir (fiyat sabitse bar yine kapanır); Excel meşgulse
+    (hücre düzenleniyor vb.) hata vermez, bir sonraki saniye tekrar dener.
+    """
 
-    def __iter__(self) -> Iterator[tuple[pd.Timestamp, dict]]:
+    def __init__(self, book: str, sheet: str = "Canli", poll_seconds: float = 1.0, log=print):
+        self.book, self.sheet, self.poll, self.log = book, sheet, poll_seconds, log
+
+    def _sheet(self):
         import xlwings as xw  # pip install xlwings
+        name = Path(self.book).name.lower() if self.book else ""
+        found = []
+        # önce açık Excel kitapları: adı eşleşen, yoksa içinde 'Canli' sayfası olan ilk kitap
+        for app in xw.apps:
+            for bk in app.books:
+                if self.sheet in [x.name for x in bk.sheets]:
+                    found.append(bk)
+                    if bk.name.lower() == name:
+                        return bk.sheets[self.sheet]
+        if found:
+            self.log(f"Excel: '{found[0].name}' kitabının '{self.sheet}' sayfası okunuyor")
+            return found[0].sheets[self.sheet]
+        p = Path(self.book)
+        for cand in (p, Path(__file__).resolve().parent.parent / "bloomberg" / p.name,
+                     Path(__file__).resolve().parent.parent / "bloomberg" / "EURUSD_bloomberg_sablon.xlsx"):
+            if cand.exists():
+                self.log(f"Excel: {cand} açılıyor")
+                return xw.Book(str(cand)).sheets[self.sheet]
+        raise RuntimeError(f"İçinde '{self.sheet}' sayfası olan açık bir Excel kitabı bulunamadı. "
+                           "Bloomberg şablonunu (eurusd_algo/bloomberg/) Excel'de açıp tekrar başlatın.")
 
-        sh = xw.Book(self.book).sheets[self.sheet]
-        last = None
+    def __iter__(self) -> Iterator[tuple[pd.Timestamp, dict | None]]:
+        sh = self._sheet()
+        errors, warned = 0, False
         while True:
             t0 = time.time()
-            vals = sh.range("A2:B12").value
-            q = {}
-            for k, v in vals:
-                if k and isinstance(v, (int, float)):
-                    q[str(k).strip().lower()] = float(v)
-            if "bid" in q and "ask" in q and q != last:
-                last = q
-                yield pd.Timestamp.now(tz="UTC"), q
+            q = None
+            try:
+                vals = sh.range("A1:B20").value
+                raw = {}
+                for k, v in vals:
+                    key = _ALIAS.get(str(k).strip().lower()) if k else None
+                    if key is None and k:
+                        key = str(k).strip().lower()
+                    x = _num(v)
+                    if key and x is not None:
+                        raw[key] = x
+                q = complete_quote(raw)
+                if q is None and not warned:
+                    self.log(f"[uyarı] Excel '{self.sheet}' sayfasında fiyat okunamadı (A=alan adı, B=değer; "
+                             f"BID/ASK/PX_LAST bekleniyor). Okunan: {raw}")
+                    warned = True
+                errors = 0
+            except Exception as e:   # Excel meşgul / kitap kapandı
+                errors += 1
+                if errors in (1, 30) or errors % 300 == 0:
+                    self.log(f"[uyarı] Excel okunamadı ({errors}. deneme): {e}")
+                if errors % 30 == 0:
+                    try:
+                        sh = self._sheet()
+                    except Exception:
+                        pass
+            yield pd.Timestamp.now(tz="UTC"), q
             time.sleep(max(0.0, self.poll - (time.time() - t0)))
 
 

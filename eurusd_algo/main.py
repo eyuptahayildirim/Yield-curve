@@ -176,9 +176,9 @@ def cmd_live(cfg, args):
     src = args.source or cfg.live.source
     history = load_history(cfg)
     if src == "excel":
-        source = ExcelLive(args.book or cfg.live.excel_book, cfg.live.excel_sheet, cfg.live.poll_seconds)
+        source = ExcelLive(args.book or cfg.live.excel_book, cfg.live.excel_sheet, cfg.live.poll_seconds, log=print)
     elif src == "blpapi":
-        source = BlpapiLive(cfg.live.ticker)
+        source = BlpapiLive(cfg.live.ticker, log=print)
     elif src == "replay":   # prova: son dosyanın son günü canlıymış gibi
         paths = data_files(data_dir(cfg, args.data), cfg.data.file_glob)
         ticks = load_ticks(cfg.data, paths[-2:])
@@ -200,6 +200,11 @@ def cmd_live(cfg, args):
         runner.run(source)
     except KeyboardInterrupt:
         print("durduruldu")
+    except Exception:
+        import traceback
+        print("HATA: canlı trade durdu. Ayrıntı:")
+        traceback.print_exc(file=sys.stdout)
+        sys.exit(2)
 
 
 def cmd_fetch(cfg, args):

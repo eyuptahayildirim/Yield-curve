@@ -200,6 +200,28 @@ def test_training_validation_restarts_and_balance():
     assert m.fit_info["en_iyi_epoch"] >= 10
 
 
+
+def test_sparse_quotes_still_close_bars(tmp_path):
+    """Fiyat seyrek gelse de (ya da hiç değişmese de) kalp atışıyla her dakika bar kapanır."""
+    from algo.bloomberg import _num, complete_quote
+    from algo.live import LiveRunner
+    assert _num("1,07165") == 1.07165 and _num("#N/A Requesting Data...") is None
+    q = complete_quote({"last": 1.0716})                 # yalnız PX_LAST
+    assert abs(q["ask"] - q["bid"] - 1e-4) < 1e-12
+    assert complete_quote({"bid": 1.0716, "ask": 1.0717})["bid"] == 1.0716
+    cfg = Config()
+    cfg.report.out_dir = str(tmp_path / "out")
+    cfg.live.live_dir = str(tmp_path / "live")
+    r = LiveRunner(cfg, QCogModel(), None, persist=False, session_dir=str(tmp_path / "canli"), fresh=True, log=lambda *_: None)
+    t0 = pd.Timestamp("2025-01-07 08:00:05", tz="UTC")
+    r.on_quote(t0, {"bid": 1.0716, "ask": 1.0717})
+    for k in range(1, 6 * 60):                         # 6 dk boyunca yalnız kalp atışı
+        r.on_quote(t0 + pd.Timedelta(seconds=k), None)
+    assert len(r.live_ticks) == 6 and len(r.chart) == 6     # 08:00-08:05 dakikaları
+    assert (tmp_path / "canli" / "durum.json").exists()
+    r.on_quote(t0 + pd.Timedelta(minutes=40), None)    # piyasa kapalı: bayat fiyatla bar üretme
+    assert len(r.live_ticks) == 6
+
 if __name__ == "__main__":
     import tempfile
     test_fast_path_matches_matrix_math()
@@ -218,4 +240,6 @@ if __name__ == "__main__":
         test_fetch_merge_keeps_old_rows(Path(d))
     test_intrabar_stop_and_take_profit()
     test_training_validation_restarts_and_balance()
+    with tempfile.TemporaryDirectory() as d:
+        test_sparse_quotes_still_close_bars(Path(d))
     print("tüm testler geçti")

@@ -1239,6 +1239,11 @@ VIEWS.eurusd_canli = (v) => {
       ? `● Çalışıyor · ${st.kaynak_ad || ""} · ${st.basladi} başladı` + (yas != null ? ` · son güncelleme ${yas} sn önce` : " · ilk kotasyon bekleniyor")
       : (st.rc != null && st.rc !== 0 && st.rc !== 1 && st.rc !== -15 ? `Durdu (hata kodu ${st.rc}, program çıktısına bakın)` : "Durdu");
     stat.style.color = st.calisiyor ? "var(--green)" : "";
+    const bayat = d?.son_kotasyon && !/Prova/.test(st.kaynak_ad || "") ? Math.round((Date.now() - new Date(d.son_kotasyon)) / 1000) : null;
+    if (st.calisiyor && bayat != null && bayat > 120) {
+      stat.textContent += ` · ⚠ ${Math.round(bayat / 60)} dk'dır yeni fiyat gelmedi (Bloomberg bağlantısını / Excel'i kontrol edin)`;
+      stat.style.color = "var(--orange, #d97706)";
+    }
     logBox.textContent = (st.log || []).join("\n");
     logBox.scrollTop = logBox.scrollHeight;
     if (!d) {
