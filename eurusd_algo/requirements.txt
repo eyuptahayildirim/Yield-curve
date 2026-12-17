@@ -1,0 +1,10 @@
+numpy>=1.26
+pandas>=2.1
+openpyxl>=3.1      # Excel okuma / şablon
+pillow>=10         # ekran görüntüsü işleme (GS derinlik)
+# İsteğe bağlı:
+# mss              # ekran yakalama (depth-capture)
+# pytesseract      # derinlik rakamlarını OCR ile okuma (+ Tesseract programı)
+# xlwings          # canlı modda açık Excel'den BDP okuma (Windows)
+# blpapi           # pip install --index-url=https://blpapi.bloomberg.com/repository/releases/python/simple/ blpapi
+# pytest

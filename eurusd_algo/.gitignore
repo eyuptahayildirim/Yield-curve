@@ -1,0 +1,6 @@
+data/
+outputs/
+depth_layout.json
+config.json
+*.pkl
+__pycache__/
