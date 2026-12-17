@@ -308,7 +308,7 @@ const TITLES = { genel: "Genel bakış", egri: "Eğri ve bulut", rc: "Rich / che
   ppk: "PPK: ima edilen yol ve senaryolar", fonlama: "Fonlama maliyetine göre taşıma", tahmin: "Eğri tahmini (nereye kayar?)",
   portfoy: "Portföy: stoklar ve al / sat önerileri", takvim: "Takvim, fiyat günü ve valör", fiyat: "Fiyat kaynakları (ISL1 → BGN → BVAL)", kalite: "Veri ve uyum kalitesi",
   kagitlar: "Kâğıt listesi (BOND.xlsx)", olaylar: "Olay takvimi (events.csv)", ayarlar: "Ayarlar", calistir: "Çalıştır ve log",
-  ciktilar: "Çıktılar" };
+  ciktilar: "Çıktılar", eurusd: "EURUSD algo (sanal trade)" };
 
 function needOzet() {
   if (S.ozet && S.ozet.meta) return null;
@@ -1081,6 +1081,104 @@ VIEWS.ciktilar = (v) => {
     h("img", { src: `/cikti/${f.ad}?t=${Date.now()}`, title: f.ad }))))));
 };
 
+// ====================================================================== EURUSD algo (sanal trade)
+const px5 = (x) => (x == null || x === "") ? "" : (typeof x === "number" ? x.toFixed(5) : String(x));
+const usd = (x, d = 0) => (x == null || !isFinite(x)) ? "-" : `${x > 0 ? "+" : ""}${NF[d].format(x)} USD`;
+const tsKisa = (x) => x ? String(x).slice(0, 16).replace("T", " ") : "";
+const yonTag = (x) => x ? h("span", { class: "tag " + (/AL|LONG/.test(x) && !/SAT/.test(x) ? "al" : /SAT|SHORT/.test(x) ? "sat" : "src") }, x) : "";
+
+VIEWS.eurusd = async (v) => {
+  let d;
+  try { d = await api("/api/eurusd"); } catch (e) { return v.append(empty("EURUSD sonuçları okunamadı", e.message)); }
+  const run = (key, label, primary) => h("button", { class: "btn" + (primary ? " primary" : ""), disabled: S.durum?.is?.calisiyor, onclick: () => runJob(key) }, label);
+  const actions = h("div", { class: "row-actions", style: "margin-bottom:14px" },
+    run("eurusd_bbg", "▶ Bloomberg'den güncelle + sanal trade", true), run("eurusd_deneme", "▶ Sentetik deneme"),
+    h("span", { class: "spacer" }),
+    d.var ? h("a", { class: "btn", href: "/eurusd/pnl.html", target: "_blank" }, "Tam P&L sayfası ↗") : null);
+  const ban = $("#banner");
+  ban.className = d.calisma?.sentetik ? "warn" : "info";
+  ban.textContent = d.calisma?.sentetik
+    ? "EURUSD sonuçları SENTETİK (gerçek olmayan) veriden. Bloomberg'den güncelleyince gerçek veriyle yeniden hesaplanır. Bütün işlemler sanaldır."
+    : "EURUSD algo yalnızca SANAL hesapla işlem yapar; gerçek emir göndermez.";
+  $("#sub").textContent = d.calisma ? `Son çalışma: ${d.calisma.calisma} · veri ${tsKisa(d.calisma.baslangic)} → ${tsKisa(d.calisma.bitis)} UTC` : "Henüz sonuç yok";
+  if (!d.var) {
+    v.append(actions);
+    return v.append(empty("Henüz EURUSD sonucu yok",
+      "Bloomberg açıksa “Bloomberg'den güncelle”ye basın: 1 dk bid/ask verisinin eksik kısmı çekilir, model eğitilir, sanal trade yapılır. Bloomberg yoksa önce “Sentetik deneme” ile deneyin."));
+  }
+  const o = d.ozet || {};
+  const k = (key, val, sub, cls) => h("div", { class: "kpi " + (cls || "") }, h("div", { class: "k" }, key), h("div", { class: "v" }, val), sub ? h("div", { class: "s" }, sub) : null);
+  const pc = (x) => x > 0 ? "good" : x < 0 ? "bad" : "";
+  const op = o.open_position;
+  v.append(actions, h("div", { class: "kpis" },
+    k("Toplam P&L", usd(o.total_pnl_usd), `${NF[1].format(o.total_pips ?? 0)} pip · komisyon ${NF[0].format(o.fees_usd ?? 0)} USD`, pc(o.total_pnl_usd)),
+    k("Bugün", `${NF[1].format(o.today_pips ?? 0)} pip`, `gerçekleşen ${usd(o.today_realized_usd)}`, pc(o.today_pips)),
+    k("Açık pozisyon", op ? `${op.side} ${NF[0].format(op.qty_eur / 1e6)} mn EUR` : "Yok",
+      op ? `giriş ${px5(op.entry_px)} · ${NF[1].format(o.open_pips ?? 0)} pip` : `limit ${NF[0].format((o.max_position_eur ?? 0) / 1e6)} mn EUR`),
+    k("İşlem", o.trades ?? 0, `kazanma %${NF[0].format((o.win_rate ?? 0) * 100)} · ort. ${NF[1].format(o.avg_pips ?? 0)} pip`),
+    k("Ort. tutma", `${NF[0].format(o.avg_hold_min ?? 0)} dk`, `${o.days ?? 0} gün`),
+    k("Maks. düşüş", usd(o.max_drawdown_usd), `Sharpe ${o.sharpe_daily_ann != null ? NF[2].format(o.sharpe_daily_ann) : "-"}`, (o.max_drawdown_usd ?? 0) < 0 ? "warn" : ""),
+    k("Günlük hacim", `${NF[1].format((o.today_volume_usd ?? 0) / 1e6)} mn USD`, `limit ${NF[0].format((o.daily_volume_limit_usd ?? 0) / 1e6)} mn USD`),
+  ));
+
+  // kümülatif P&L (kapanan işlemlerden) ve günlük P&L
+  const tr = d.islemler ? rowsAsObjects(d.islemler) : [];
+  let cum = 0;
+  const pts = tr.filter((r) => r.exit_ts).map((r) => { cum += r.pnl_usd || 0; return { x: tsKisa(r.exit_ts), y: cum }; });
+  const gun = d.gunluk ? rowsAsObjects(d.gunluk) : [];
+  const gunCol = gun.length && "pnl_usd" in gun[0] ? "pnl_usd" : "realized_usd";
+  const [cb, cc] = canvasBox();
+  const [gb, gc] = canvasBox();
+  v.append(h("div", { class: "grid g2" },
+    card("Kümülatif P&L (USD)", "Kapanan işlemlerin toplamı, kapanış zamanına göre.", pts.length ? cb : h("div", { class: "muted" }, "Kapanan işlem yok")),
+    card("Günlük P&L (USD)", "Her gün kapanan işlemlerin sonucu.", gun.length ? gb : h("div", { class: "muted" }, "Veri yok"))));
+  if (pts.length) chart(cc, { type: "line", data: { labels: pts.map((p) => p.x), datasets: [{ label: "Kümülatif P&L", data: pts.map((p) => p.y),
+    borderColor: COL.blue, backgroundColor: COL.band, fill: true, pointRadius: 0, tension: 0.1 }] },
+    options: { maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { maxTicksLimit: 8 } } } } });
+  if (gun.length) chart(gc, { type: "bar", data: { labels: gun.map((r) => r.date), datasets: [{ label: "Günlük P&L", data: gun.map((r) => r[gunCol]),
+    backgroundColor: gun.map((r) => (r[gunCol] || 0) >= 0 ? COL.green : COL.red) }] },
+    options: { maintainAspectRatio: false, plugins: { legend: { display: false } } } });
+
+  // son öneriler (al/sat, stop, kâr al)
+  if (d.sinyaller) {
+    v.append(card("Son öneriler", "Modelin al/sat önerileri: giriş, zarar kes (SL) ve kâr al (TP) seviyeleri. 'executed' = sanal hesapta işleme döndü.",
+      dataTable({ columns: d.sinyaller.columns, rows: d.sinyaller.rows.slice().reverse() }, { maxH: 300,
+        cols: ["ts", "action", "p_up", "entry", "stop_loss", "take_profit", "sl_pips", "tp_pips", "valid_until", "executed", "rejected"],
+        labels: { ts: "zaman (UTC)", action: "öneri", p_up: "P(yukarı)", entry: "giriş", stop_loss: "SL", take_profit: "TP", sl_pips: "SL pip", tp_pips: "TP pip", valid_until: "geçerli", executed: "işlendi", rejected: "red" },
+        render: { ts: tsKisa, valid_until: tsKisa, action: yonTag, entry: px5, stop_loss: px5, take_profit: px5, p_up: (x) => x == null ? "" : NF[3].format(x),
+          executed: (x) => x === "True" || x === true ? "✓" : "" } })));
+  }
+
+  // model karşılaştırması + QQ testi
+  const m = d.model;
+  if (m && m.test) {
+    const AD = { qcog: "kuantum", logistic: "lojistik (klasik)", logistic_order: "sıralı lojistik (klasik + sıra)" };
+    const rows = [];
+    for (const set of ["train", "test"]) for (const key of Object.keys(AD)) {
+      const x = m[set]?.[key]; if (!x) continue;
+      rows.push([set === "train" ? "eğitim" : "test", AD[key], x.auc, x.accuracy, x.log_loss, x.signal_share, x.hit_rate_on_signal]);
+    }
+    const qq = m.qq_test?.pairs || [];
+    v.append(h("div", { class: "grid g2" },
+      card("Model karşılaştırması", "Kuantum model, sıra bilgisi olan ve olmayan iki klasik modelle aynı veride. Test = eğitimde görülmemiş dönem.",
+        dataTable({ columns: ["set", "model", "AUC", "isabet", "log_loss", "sinyal payı", "sinyalde isabet"], rows }, { filter: false })),
+      card("QQ eşitliği testi", "|q_z| ≥ 2: sıra etkisi kuantum (projeksiyon) modeliyle açıklanamaz. Piyasada olay sırası rastgele atanmadığı için 'uyumlu' sonucu tek başına kanıt değildir.",
+        qq.length ? dataTable({ columns: ["pair", "n_A_first", "n_B_first", "order_z", "q_z", "verdict"], rows: qq.map((r) => [r.pair, r.n_A_first, r.n_B_first, r.order_z, r.q_z, r.verdict]) },
+          { filter: false, labels: { pair: "çift", n_A_first: "n (A önce)", n_B_first: "n (B önce)", order_z: "sıra z", q_z: "q z", verdict: "sonuç" },
+            render: { n_A_first: (x) => NF[0].format(x), n_B_first: (x) => NF[0].format(x) }, signColor: [] })
+          : h("div", { class: "muted" }, "Yeterli olay çifti yok"))));
+  }
+
+  if (tr.length) {
+    v.append(card("İşlemler", "Sanal hesaptaki kapanmış işlemler (en yeni üstte).",
+      dataTable({ columns: d.islemler.columns, rows: d.islemler.rows.slice().reverse() }, { maxH: 420,
+        cols: ["side", "entry_ts", "entry_px", "exit_ts", "exit_px", "minutes", "pips", "pnl_usd", "exit_reason"],
+        labels: { side: "yön", entry_ts: "giriş", entry_px: "giriş fiyatı", exit_ts: "çıkış", exit_px: "çıkış fiyatı", minutes: "dk", pips: "pip", pnl_usd: "P&L USD", exit_reason: "neden" },
+        render: { side: yonTag, entry_ts: tsKisa, exit_ts: tsKisa, entry_px: px5, exit_px: px5, minutes: (x) => x == null ? "" : NF[0].format(x),
+          pnl_usd: (x) => x == null ? "" : NF[0].format(x) }, signColor: ["pips", "pnl_usd"] })));
+  }
+};
+
 // ====================================================================== yönlendirme, durum, iş takibi
 async function render() {
   destroyCharts();
@@ -1120,6 +1218,7 @@ async function runJob(key) {
   try {
     await api("/api/calistir", { is: key });
     S.log = []; S.logFrom = 0;
+    S.returnTo = key.startsWith("eurusd") ? "eurusd" : null;   // EURUSD işi bitince EURUSD sayfasına dön
     toast("Başladı — log Çalıştır sayfasında");
     if (S.view !== "calistir") go("calistir");
     poll();
@@ -1140,7 +1239,8 @@ async function poll() {
         if (st.rc === 0) toast(`${st.baslik} bitti`); else if (st.rc != null) toast(`${st.baslik} hatayla bitti (kod ${st.rc}) — log'a bakın`, true);
         await loadOzet();
         await loadDurum();
-        if (S.view !== "calistir") render(); else { $("#sub").textContent = S.ozet?.meta ? `Son sonuç: ${S.ozet.meta.tarih} · üretildi ${S.ozet.meta.olusturma}` : ""; }
+        if (S.returnTo && st.rc === 0) { const r = S.returnTo; S.returnTo = null; go(r); }
+        else if (S.view !== "calistir") render(); else { $("#sub").textContent = S.ozet?.meta ? `Son sonuç: ${S.ozet.meta.tarih} · üretildi ${S.ozet.meta.olusturma}` : ""; }
         break;
       }
       await new Promise((r) => setTimeout(r, 1200));

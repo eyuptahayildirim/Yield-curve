@@ -156,6 +156,10 @@ def cmd_paper(cfg, args):
     every = 1 if args.speed else 1440
     engine.run(ReplayFeed(bars, args.speed), progress, every=every)
     p = write_report(engine.ledger, cfg, bars.index[-1], bars["mid"].iloc[-1], model_report, note, extra(engine))
+    # DİBS panelinin EURUSD sayfası için: hangi veriyle, ne zaman çalıştı
+    Path(cfg.report.out_dir, "run_info.json").write_text(json.dumps({
+        "sentetik": ddir == str(SAMPLE_DIR), "veri": ddir, "baslangic": str(bars.index[0]),
+        "bitis": str(bars.index[-1]), "calisma": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")}, ensure_ascii=False))
     tr = engine.ledger.trades_df()
     daily = engine.ledger.daily_df()
     print(f"{len(tr)} işlem, toplam {tr['pips'].sum() if len(tr) else 0:+.1f} pip, "

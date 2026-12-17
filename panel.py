@@ -33,6 +33,7 @@ STATIC = ROOT / "panel"
 OUT = ROOT / "output"
 OUT_SYN = ROOT / "output_synthetic"
 LOG_FILE = OUT / "son_calisma.log"
+EUR_OUT = ROOT / "eurusd_algo" / "outputs"   # EURUSD algo sonuçları (sanal trade)
 sys.path.insert(0, str(ROOT))
 
 from dibs_curve.ayarlar import parse_number  # noqa: E402  (Türkçe/İngilizce sayı yazımı)
@@ -63,6 +64,48 @@ JOBS = {
 EVENT_TYPES = ["TCMB_ALIM", "HAZINE_GERI_ALIM", "HAZINE_IHRAC", "REJIM"]
 EVENT_COLS = ["date", "isin", "type", "amount_mn", "yield_pct", "note"]
 SCN_COLS = ["ppk_date", "change_bp", "prob"]
+
+
+# ====================================================================== EURUSD algo sonuçları
+def _csv_table(path: Path, last: int | None = None) -> dict | None:
+    """CSV'yi panel tablosu biçimine çevirir ({columns, rows}); sayılar sayı olarak."""
+    if not path.exists():
+        return None
+    with open(path, encoding="utf-8", newline="") as f:
+        rows = list(csv.reader(f))
+    if not rows:
+        return None
+    cols, body = rows[0], rows[1:]
+    if last:
+        body = body[-last:]
+
+    def conv(x):
+        if x in ("", "nan", "NaN", "None"):
+            return None
+        try:
+            return float(x)
+        except ValueError:
+            return x
+    return {"columns": cols, "rows": [[conv(x) for x in r] for r in body]}
+
+
+def _json_file(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def eurusd_ozet() -> dict:
+    return {
+        "var": (EUR_OUT / "summary.json").exists(),
+        "ozet": _json_file(EUR_OUT / "summary.json"),
+        "calisma": _json_file(EUR_OUT / "run_info.json"),
+        "model": _json_file(EUR_OUT / "model_report.json"),
+        "gunluk": _csv_table(EUR_OUT / "daily_pnl.csv"),
+        "islemler": _csv_table(EUR_OUT / "trades.csv"),
+        "sinyaller": _csv_table(EUR_OUT / "signals.csv", last=30),
+    }
 
 
 # ====================================================================== iş (arka planda çalışan program)
@@ -507,6 +550,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if base.resolve() not in f.parents:
                     return self._json({"hata": "yasak"}, 403)
                 return self._file(f, download="indir" in q)
+            if p == "/api/eurusd":
+                return self._json(eurusd_ozet())
+            if p == "/eurusd/pnl.html":
+                return self._file(EUR_OUT / "pnl.html")
             if p == "/api/durum":
                 return self._json(durum())
             if p == "/api/ozet":
