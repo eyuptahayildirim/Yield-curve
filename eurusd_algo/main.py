@@ -188,8 +188,14 @@ def cmd_live(cfg, args):
         cfg.live.live_dir = str(Path(cfg.report.out_dir) / "replay_live")
     else:
         sys.exit(f"Bilinmeyen kaynak: {src}")
-    print(f"Canlı sanal trade başladı ({src}). Dashboard: {Path(cfg.report.out_dir) / cfg.report.html_name}  (Ctrl+C ile dur)")
-    runner = LiveRunner(cfg, model, history, note=f"Canlı kaynak: {src}", persist=src != "replay")
+    # canlı oturum ayrı klasörde: geriye dönük test sonuçlarının (outputs/) üzerine yazmaz
+    session = Path(cfg.report.out_dir) / "canli"
+    cfg.report.out_dir = str(session)
+    adlar = {"blpapi": "Bloomberg API", "excel": "Bloomberg Excel", "replay": "Prova (kayıttan, gerçek değil)"}
+    print(f"Canlı sanal trade başladı ({adlar.get(src, src)}). "
+          f"{'Yeni oturum: P&L sıfırdan. ' if args.yeni_oturum else ''}Ekran: panel > EURUSD canlı  (Ctrl+C ile dur)")
+    runner = LiveRunner(cfg, model, history, note=f"Canlı kaynak: {adlar.get(src, src)}", persist=src != "replay",
+                        session_dir=str(session), fresh=args.yeni_oturum, source_name=adlar.get(src, src))
     try:
         runner.run(source)
     except KeyboardInterrupt:
@@ -254,6 +260,8 @@ def main():
     ap.add_argument("--image", help="depth-calibrate: ekran yerine bu görüntüyü kullan")
     ap.add_argument("--no-ocr", action="store_true", help="depth-capture: sadece çubuk yükseklikleri")
     ap.add_argument("--seconds", type=float, help="depth-capture: bu kadar saniye sonra dur")
+    ap.add_argument("--yeni-oturum", dest="yeni_oturum", action="store_true",
+                    help="live: sanal hesabı sıfırla, P&L 0'dan başlasın (eski oturum outputs/canli/arsiv'e)")
     ap.add_argument("--full", action="store_true", help="fetch: depoyu yok sayıp son --days günü baştan çek")
     args = ap.parse_args()
     cfg = load_config(args.config)

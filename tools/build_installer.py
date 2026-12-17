@@ -162,7 +162,7 @@ PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
 # Önceki sürümlerin bu dosyalarının özetleri: sizinki bunlardan biriyle aynıysa (hiç
 # değiştirmediyseniz) yeni sürümle güncellenir; değiştirdiyseniz korunur.
 SHIPPED_HASHES: dict = __HASHES__
-OBSOLETE = ["4_Bloomberg_Canli.bat"]  # eski sürümlerden kalan, artık kullanılmayan dosyalar
+OBSOLETE = ["4_Bloomberg_Canli.bat", "9_EURUSD_Canli.bat"]  # eski sürümlerden kalan, artık kullanılmayan dosyalar
 # Korunan (sizin değiştirdiğiniz) dosyalarda yapılan dar güncellemeler: (aranan satır, yerine)
 MIGRATIONS = {
     "settings.py": [
@@ -396,7 +396,7 @@ def main() -> int:
     say("\nEURUSD algo (eurusd_algo/ klasörü, sanal para):")
     say("  7_EURUSD_Deneme.bat      Bloomberg'siz deneme: sentetik veri, eğitim, sanal trade, P&L sayfası.")
     say("  8_EURUSD_Bloomberg.bat   Bloomberg'den 1 dk bid/ask çeker (sadece eksik kısmı), eğitir, P&L sayfasını açar.")
-    say("  9_EURUSD_Canli.bat       Canlı Bloomberg fiyatıyla sanal trade (gerçek emir göndermez).")
+    say("  Canlı sanal trade: panel > EURUSD > Canlı trade > 'Trade başlat' (grafik, TP/SL, oturum P&L).")
     say("  Ayrıntılar eurusd_algo/README.md dosyasında.")
     if not a.acma:
         open_folder(target)

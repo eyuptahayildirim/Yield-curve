@@ -167,6 +167,38 @@ def test_fetch_merge_keeps_old_rows(tmp_path):
     assert n == 5
     assert str(_last_saved(tmp_path)) == "2025-01-06 00:05:00"
 
+def test_intrabar_stop_and_take_profit():
+    """Canlıda stop/kâr al dakika sonunu beklemeden, ilk değen kotasyonda kapanır."""
+    cfg = Config()
+    eng = PaperEngine(cfg)
+    _trend(eng, "2025-01-07 08:00", 1, 0.0, 0.8)
+    _trend(eng, "2025-01-07 08:01", 1, 0.0, 0.8)
+    t = eng.ledger.open_trade
+    assert t is not None and t.side == "LONG"
+    ts = pd.Timestamp("2025-01-07 08:01:30", tz="UTC")
+    assert eng.check_stops(ts, t.entry_px + 1e-5, t.entry_px + 9e-5) is None      # arada: açık kalır
+    assert eng.check_stops(ts, t.tp_px + 1e-5, t.tp_px + 9e-5) == "kâr al"
+    assert eng.ledger.open_trade is None and eng.ledger.trades_df()["pips"].iloc[0] > 0
+
+
+def test_training_validation_restarts_and_balance():
+    from algo.config import ModelConfig
+    from algo.model.trainer import balanced_log_loss, fit_qcog, log_loss
+    y = np.array([1.0, 0, 0, 0])
+    p = np.full(4, 0.25)
+    assert balanced_log_loss(y, p) > log_loss(y, p)        # azınlık sınıfı eşit ağırlık alır
+    rng = np.random.default_rng(0)
+    n = 3000
+    df = pd.DataFrame({"y": (rng.random(n) < 0.5).astype(float)})
+    from algo.features import FEATURES
+    for f in FEATURES:
+        df[f] = rng.normal(size=n)
+        df["age_" + f] = rng.integers(0, 100, n)
+    cfg = ModelConfig(epochs=30, restarts=2, min_epochs=10, eval_every=10, patience=20, batch_size=500)
+    m = fit_qcog(df, cfg, log=lambda *_: None)
+    assert m.fit_info["baslangic"] == 2 and m.fit_info["dogrulama_bar"] == 600
+    assert m.fit_info["en_iyi_epoch"] >= 10
+
 
 if __name__ == "__main__":
     import tempfile
@@ -184,4 +216,6 @@ if __name__ == "__main__":
     test_precedence_and_order_aware_baseline()
     with tempfile.TemporaryDirectory() as d:
         test_fetch_merge_keeps_old_rows(Path(d))
+    test_intrabar_stop_and_take_profit()
+    test_training_validation_restarts_and_balance()
     print("tüm testler geçti")

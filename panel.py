@@ -11,6 +11,7 @@ Kapatmak için bu pencereyi kapatın.
 """
 from __future__ import annotations
 
+import atexit
 import csv
 import datetime as dt
 import http.server
@@ -106,6 +107,83 @@ def eurusd_ozet() -> dict:
         "islemler": _csv_table(EUR_OUT / "trades.csv"),
         "sinyaller": _csv_table(EUR_OUT / "signals.csv", last=30),
     }
+
+
+# ====================================================================== EURUSD canlı sanal trade (ayrı süreç)
+EUR_LIVE = EUR_OUT / "canli"
+LIVE_SOURCES = {"blpapi": "Bloomberg API", "excel": "Bloomberg Excel (açık çalışma kitabı)", "replay": "Prova (kayıttan, Bloomberg'siz)"}
+
+
+class LiveTrade:
+    """Canlı sanal trade programı panelin işlerinden bağımsız çalışır (saatlerce açık kalır);
+    bu sırada eğri ya da EURUSD eğitimi çalıştırılabilir."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.proc = None
+        self.source = None
+        self.started = None
+        self.rc = None
+        self.log_path = EUR_LIVE / "log.txt"
+
+    @property
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self, source: str) -> None:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("Canlı trade zaten çalışıyor")
+            if source not in LIVE_SOURCES:
+                raise RuntimeError(f"Bilinmeyen kaynak: {source}")
+            if not (EUR_OUT / "model_params.json").exists():
+                raise RuntimeError("Önce model eğitilmeli: EURUSD algo sayfasında 'Bloomberg'den güncelle' ya da 'Sentetik deneme'.")
+            EUR_LIVE.mkdir(parents=True, exist_ok=True)
+            args = ["eurusd_algo/main.py", "live", "--source", source, "--yeni-oturum"]
+            if source == "replay":
+                args += ["--speed", "120"]   # prova: 1 dakika = 0,5 saniye
+            env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+            kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}
+            logf = open(self.log_path, "w", encoding="utf-8")
+            logf.write(f"[{dt.datetime.now():%H:%M:%S}] Canlı sanal trade başlatıldı: {LIVE_SOURCES[source]}\n")
+            logf.flush()
+            self.proc = subprocess.Popen([sys.executable, "-u", *args], cwd=str(ROOT), env=env,
+                                         stdout=logf, stderr=subprocess.STDOUT, **kw)
+            logf.close()
+            self.source, self.started, self.rc = source, dt.datetime.now(), None
+
+    def stop(self) -> None:
+        with self.lock:
+            if not self.running:
+                return
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+            self.rc = self.proc.returncode
+            try:
+                with open(self.log_path, "a", encoding="utf-8") as f:
+                    f.write(f"[{dt.datetime.now():%H:%M:%S}] Durduruldu.\n")
+            except OSError:
+                pass
+
+    def status(self) -> dict:
+        lines = []
+        if self.log_path.exists():
+            try:
+                lines = self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
+            except OSError:
+                pass
+        if self.proc is not None and not self.running and self.rc is None:
+            self.rc = self.proc.returncode
+        return {"calisiyor": self.running, "kaynak": self.source, "kaynak_ad": LIVE_SOURCES.get(self.source),
+                "basladi": self.started.strftime("%H:%M:%S") if self.started else None, "rc": self.rc,
+                "kaynaklar": LIVE_SOURCES, "log": lines, "durum": _json_file(EUR_LIVE / "durum.json")}
+
+
+LIVE = LiveTrade()
+atexit.register(LIVE.stop)   # panel penceresi kapanırken canlı trade de dursun
 
 
 # ====================================================================== iş (arka planda çalışan program)
@@ -550,6 +628,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if base.resolve() not in f.parents:
                     return self._json({"hata": "yasak"}, 403)
                 return self._file(f, download="indir" in q)
+            if p == "/api/eurusd/canli":
+                return self._json(LIVE.status())
             if p == "/api/eurusd":
                 return self._json(eurusd_ozet())
             if p == "/eurusd/pnl.html":
@@ -584,6 +664,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         p = urlparse(self.path).path
         try:
             data = self._body()
+            if p == "/api/eurusd/canli/basla":
+                try:
+                    LIVE.start(data.get("kaynak") or "blpapi")
+                except RuntimeError as e:
+                    return self._json({"hata": str(e)}, 400)
+                return self._json({"mesaj": "Canlı sanal trade başladı; P&L sıfırdan sayılıyor."})
+            if p == "/api/eurusd/canli/durdur":
+                LIVE.stop()
+                return self._json({"mesaj": "Canlı sanal trade durduruldu."})
             if p == "/api/calistir":
                 key = data.get("is")
                 if key not in JOBS:
@@ -647,6 +736,7 @@ def main() -> int:
         pass
     finally:
         JOB.stop()
+        LIVE.stop()
         srv.server_close()
     return 0
 

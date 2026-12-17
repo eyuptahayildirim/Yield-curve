@@ -308,7 +308,7 @@ const TITLES = { genel: "Genel bakış", egri: "Eğri ve bulut", rc: "Rich / che
   ppk: "PPK: ima edilen yol ve senaryolar", fonlama: "Fonlama maliyetine göre taşıma", tahmin: "Eğri tahmini (nereye kayar?)",
   portfoy: "Portföy: stoklar ve al / sat önerileri", takvim: "Takvim, fiyat günü ve valör", fiyat: "Fiyat kaynakları (ISL1 → BGN → BVAL)", kalite: "Veri ve uyum kalitesi",
   kagitlar: "Kâğıt listesi (BOND.xlsx)", olaylar: "Olay takvimi (events.csv)", ayarlar: "Ayarlar", calistir: "Çalıştır ve log",
-  ciktilar: "Çıktılar", eurusd: "EURUSD algo (sanal trade)" };
+  ciktilar: "Çıktılar", eurusd: "EURUSD algo: geriye dönük test", eurusd_canli: "EURUSD canlı (sanal trade)" };
 
 function needOzet() {
   if (S.ozet && S.ozet.meta) return null;
@@ -1160,7 +1160,9 @@ VIEWS.eurusd = async (v) => {
     }
     const qq = m.qq_test?.pairs || [];
     v.append(h("div", { class: "grid g2" },
-      card("Model karşılaştırması", "Kuantum model, sıra bilgisi olan ve olmayan iki klasik modelle aynı veride. Test = eğitimde görülmemiş dönem.",
+      card("Model karşılaştırması", "Kuantum model, sıra bilgisi olan ve olmayan iki klasik modelle aynı veride. Test = eğitimde görülmemiş dönem." +
+        (m.fit_info?.baslangic ? ` Kuantum eğitimi: ${m.fit_info.baslangic} rastgele başlangıç, eğitimin son ${NF[0].format(m.fit_info.dogrulama_bar)} barıyla doğrulama; seçilen epoch ${m.fit_info.en_iyi_epoch}` +
+          (m.fit_info.dogrulama_auc != null ? `, doğrulama AUC ${m.fit_info.dogrulama_auc.toFixed(3)}.` : ".") : ""),
         dataTable({ columns: ["set", "model", "AUC", "isabet", "log_loss", "sinyal payı", "sinyalde isabet"], rows }, { filter: false })),
       card("QQ eşitliği testi", "|q_z| ≥ 2: sıra etkisi kuantum (projeksiyon) modeliyle açıklanamaz. Piyasada olay sırası rastgele atanmadığı için 'uyumlu' sonucu tek başına kanıt değildir.",
         qq.length ? dataTable({ columns: ["pair", "n_A_first", "n_B_first", "order_z", "q_z", "verdict"], rows: qq.map((r) => [r.pair, r.n_A_first, r.n_B_first, r.order_z, r.q_z, r.verdict]) },
@@ -1179,8 +1181,187 @@ VIEWS.eurusd = async (v) => {
   }
 };
 
+// ====================================================================== EURUSD canlı sanal trade
+const saat = (iso, sn) => iso ? new Date(iso).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", ...(sn ? { second: "2-digit" } : {}) }) : "";
+const tarihSaat = (iso) => iso ? new Date(iso).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+const pipFmt = (x) => (x == null || !isFinite(x)) ? "-" : `${x > 0 ? "+" : ""}${NF[1].format(x)} pip`;
+
+VIEWS.eurusd_canli = (v) => {
+  const L = { kaynak: localStorage.getItem("eurusdKaynak") || "blpapi" };
+  const ban = $("#banner");
+  ban.className = "info";
+  ban.textContent = "Canlı ekran SANAL hesapla işlem yapar; gerçek emir gönderilmez. 'Trade başlat' ile P&L sıfırdan sayılır.";
+  $("#sub").textContent = "";
+  const srcSel = h("select", { onchange: (e) => { L.kaynak = e.target.value; try { localStorage.setItem("eurusdKaynak", L.kaynak); } catch (_) { /* yok */ } } });
+  const startBtn = h("button", { class: "btn primary", onclick: async () => {
+    if (S.live?.durum?.ozet?.islem && !confirm("Yeni oturum başlasın mı? Önceki oturumun işlemleri arşive alınır, P&L sıfırdan sayılır.")) return;
+    try { const r = await api("/api/eurusd/canli/basla", { kaynak: L.kaynak }); toast(r.mesaj); refresh(); } catch (e) { toast(e.message, true); } } }, "▶ Trade başlat");
+  const stopBtn = h("button", { class: "btn danger", onclick: async () => {
+    try { const r = await api("/api/eurusd/canli/durdur", {}); toast(r.mesaj); refresh(); } catch (e) { toast(e.message, true); } } }, "■ Durdur");
+  const stat = h("span", { class: "muted" });
+  const WIN = { "1": 60, "4": 240, "24": 1440 };
+  let win = "24";
+  try { win = localStorage.getItem("eurusdPencere") || "24"; } catch (_) { /* yok */ }
+  if (!WIN[win]) win = "24";
+  const winBtns = Object.keys(WIN).map((w) => h("button", { class: "btn" + (w === win ? " primary" : ""), style: "padding:3px 10px;font-size:12px", onclick: () => {
+    win = w; try { localStorage.setItem("eurusdPencere", w); } catch (_) { /* yok */ }
+    winBtns.forEach((b) => b.classList.toggle("primary", b.dataset.w === w));
+    if (S.live) draw(S.live); } }, w === "24" ? "Gün (24 saat)" : `${w} saat`));
+  winBtns.forEach((b, i) => { b.dataset.w = Object.keys(WIN)[i]; });
+  const winBar = h("div", { class: "row-actions", style: "margin-bottom:8px;gap:6px" }, h("span", { class: "muted" }, "Pencere:"), ...winBtns);
+  const kpis = h("div", { class: "kpis" });
+  const [pb, pc] = canvasBox("tall");
+  const posBox = h("div");
+  const [eb, ec] = canvasBox("short");
+  const trBox = h("div");
+  const logBox = h("pre", { class: "log", style: "max-height:220px;white-space:pre-wrap" });
+  v.append(
+    h("div", { class: "card", style: "margin-bottom:14px" }, h("div", { class: "row-actions" },
+      h("b", {}, "Veri kaynağı:"), srcSel, startBtn, stopBtn, h("span", { class: "spacer" }), stat)),
+    kpis,
+    h("div", { class: "grid g21" },
+      card("EURUSD (1 dk)", "Mavi: orta fiyat, açık mavi alan: dakika içi en yüksek/en düşük. Açık pozisyonda kesikli çizgiler: giriş (lacivert), kâr al (yeşil), stop (kırmızı), değerleri sağda. ▲ alış, ▼ satış girişi, ● çıkış. Saatler bilgisayar saatiyle.", h("div", {}, winBar, pb)),
+      h("div", { class: "grid" }, card("Pozisyon ve öneri", null, posBox), card("Oturum P&L (USD)", "Başlattığınız andan itibaren, açık pozisyon dahil.", eb))),
+    card("Bu oturumdaki işlemler", "En yeni üstte.", trBox),
+    card("Program çıktısı", "Canlı trade programının son satırları.", logBox));
+  let priceChart = null, eqChart = null, lastKey = "";
+
+  function draw(st) {
+    S.live = st;
+    const d = st.durum;
+    if (srcSel.options.length === 0) Object.entries(st.kaynaklar || {}).forEach(([k, ad]) => srcSel.append(h("option", { value: k, selected: k === L.kaynak }, ad)));
+    if (st.calisiyor && st.kaynak && srcSel.value !== st.kaynak) srcSel.value = st.kaynak;
+    startBtn.disabled = st.calisiyor;
+    stopBtn.disabled = !st.calisiyor;
+    srcSel.disabled = st.calisiyor;
+    const yas = d?.guncelleme ? Math.round((Date.now() - new Date(d.guncelleme)) / 1000) : null;
+    stat.textContent = st.calisiyor
+      ? `● Çalışıyor · ${st.kaynak_ad || ""} · ${st.basladi} başladı` + (yas != null ? ` · son güncelleme ${yas} sn önce` : " · ilk kotasyon bekleniyor")
+      : (st.rc != null && st.rc !== 0 && st.rc !== 1 && st.rc !== -15 ? `Durdu (hata kodu ${st.rc}, program çıktısına bakın)` : "Durdu");
+    stat.style.color = st.calisiyor ? "var(--green)" : "";
+    logBox.textContent = (st.log || []).join("\n");
+    logBox.scrollTop = logBox.scrollHeight;
+    if (!d) {
+      kpis.replaceChildren(h("div", { class: "kpi" }, h("div", { class: "k" }, "Oturum"), h("div", { class: "v" }, "Başlamadı"),
+        h("div", { class: "s" }, "Kaynağı seçip 'Trade başlat'a basın. Bloomberg yoksa 'Prova' ile deneyin.")));
+      return;
+    }
+    const o = d.ozet || {};
+    const k = (key, val, sub, cls) => h("div", { class: "kpi " + (cls || "") }, h("div", { class: "k" }, key), h("div", { class: "v" }, val), sub ? h("div", { class: "s" }, sub) : null);
+    const pc_ = (x) => x > 0 ? "good" : x < 0 ? "bad" : "";
+    kpis.replaceChildren(
+      k("Oturum P&L", usd(o.toplam_usd), `${pipFmt(o.toplam_pip)} · ${tarihSaat(d.oturum_baslangic)}'dan beri`, pc_(o.toplam_usd)),
+      k("Gerçekleşen", usd(o.gerceklesen_usd), `komisyon ${NF[0].format(o.komisyon_usd || 0)} USD`, pc_(o.gerceklesen_usd)),
+      k("Açık pozisyon K/Z", usd(o.acik_usd), d.pozisyon ? pipFmt(d.pozisyon.pip) : "pozisyon yok", pc_(o.acik_usd)),
+      k("İşlem", o.islem ?? 0, `${o.kazanan ?? 0} kazanan · ${o.kaybeden ?? 0} kaybeden`),
+      k("İşlem başına", o.islem_basi_usd != null ? usd(o.islem_basi_usd) : "-", o.islem_basi_pip != null ? pipFmt(o.islem_basi_pip) : "", pc_(o.islem_basi_usd)),
+      k("Kazanma oranı", o.kazanma_orani != null ? `%${NF[0].format(o.kazanma_orani * 100)}` : "-",
+        `kâr faktörü ${o.kar_faktoru != null ? NF[2].format(o.kar_faktoru) : "-"}`),
+      k("Ort. kazanç / kayıp", `${o.ort_kazanc_usd != null ? NF[0].format(o.ort_kazanc_usd) : "-"} / ${o.ort_kayip_usd != null ? NF[0].format(o.ort_kayip_usd) : "-"}`,
+        `en iyi ${o.en_iyi_usd != null ? NF[0].format(o.en_iyi_usd) : "-"} · en kötü ${o.en_kotu_usd != null ? NF[0].format(o.en_kotu_usd) : "-"} USD`),
+      k("Maks. düşüş", usd(o.maks_dusus_usd), o.ort_sure_dk != null ? `ort. süre ${NF[0].format(o.ort_sure_dk)} dk` : "", (o.maks_dusus_usd || 0) < 0 ? "warn" : ""),
+    );
+
+    // pozisyon kartı
+    const p = d.pozisyon, r = d.oneri;
+    const row = (a, b, cls) => h("div", { style: "display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)" }, h("span", { class: "muted" }, a), h("b", { class: cls || "" }, b));
+    const kids = [row("Fiyat (alış / satış)", `${px5(d.bid)} / ${px5(d.ask)}`), row("Spread", `${NF[1].format(d.spread_pip)} pip`),
+      row("Son kotasyon", tarihSaat(d.son_kotasyon) + (d.son_kotasyon ? " " + saat(d.son_kotasyon, true).slice(-2) + " sn" : "")),
+      row("P(yukarı)", d.p_yukari != null ? NF[3].format(d.p_yukari) : "hesaplanıyor")];
+    if (p) {
+      const sgn = p.yon === "LONG" ? 1 : -1;
+      kids.unshift(h("div", { style: "font-size:20px;font-weight:650;margin-bottom:6px" }, yonTag(p.yon), ` ${NF[0].format(p.miktar_eur / 1e6)} mn EUR @ ${px5(p.giris)}`),
+        row("Kâr al (TP)", p.kar_al != null ? `${px5(p.kar_al)}  (${pipFmt(sgn * (p.kar_al - p.giris) / 1e-4)})` : "-", "pos"),
+        row("Stop (SL)", p.stop != null ? `${px5(p.stop)}  (${pipFmt(sgn * (p.stop - p.giris) / 1e-4)})` : "-", "neg"),
+        row("Anlık K/Z", `${pipFmt(p.pip)} · ${usd(p.usd)}`, p.usd >= 0 ? "pos" : "neg"),
+        row("Süre", `${NF[0].format(p.sure_dk)} dk (giriş ${saat(p.giris_zaman)})`));
+    } else {
+      kids.unshift(h("div", { style: "font-size:18px;font-weight:650;margin-bottom:6px" }, "Pozisyon yok"),
+        row("Model önerisi", r ? r.action : "-"), r?.reason ? row("Neden", r.reason) : null);
+    }
+    posBox.replaceChildren(...kids.filter(Boolean));
+
+    // fiyat grafiği
+    const g = (d.grafik || []).slice(-WIN[win]);
+    const labels = g.map((b) => saat(b[0]));
+    const idx = new Map(g.map((b, i) => [b[0].slice(0, 16), i]));
+    const at = (iso) => iso ? idx.get(new Date(new Date(iso).getTime() - new Date(iso).getSeconds() * 1000 - new Date(iso).getMilliseconds()).toISOString().slice(0, 16)) : undefined;
+    const pts = (arr) => { const a = new Array(g.length).fill(null); arr.forEach(([i, y]) => { if (i !== undefined) a[i] = y; }); return a; };
+    const buys = [], sells = [], exits = [];
+    (d.islemler || []).forEach((t) => { (t.yon === "LONG" ? buys : sells).push([at(t.giris_zaman), t.giris]); exits.push([at(t.cikis_zaman), t.cikis]); });
+    if (p) (p.yon === "LONG" ? buys : sells).push([at(p.giris_zaman), p.giris]);
+    const hline = (y) => g.map(() => (p && y != null) ? y : null);
+    const ds = [
+      { label: "en yüksek", data: g.map((b) => b[2]), borderWidth: 0, pointRadius: 0, fill: "+1", backgroundColor: "rgba(37,99,235,0.10)" },
+      { label: "en düşük", data: g.map((b) => b[3]), borderWidth: 0, pointRadius: 0, fill: false },
+      { label: "EURUSD", data: g.map((b) => b[4]), borderColor: COL.blue, borderWidth: 1.6, pointRadius: 0, tension: 0 },
+      { label: "giriş", data: hline(p?.giris), borderColor: COL.navy, borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 },
+      { label: "kâr al", data: hline(p?.kar_al), borderColor: COL.green, borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 },
+      { label: "stop", data: hline(p?.stop), borderColor: COL.red, borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 },
+      { label: "alış", data: pts(buys), showLine: false, pointStyle: "triangle", pointRadius: 8, backgroundColor: COL.green, borderColor: COL.green },
+      { label: "satış", data: pts(sells), showLine: false, pointStyle: "triangle", rotation: 180, pointRadius: 8, backgroundColor: COL.red, borderColor: COL.red },
+      { label: "çıkış", data: pts(exits), showLine: false, pointStyle: "circle", pointRadius: 5, backgroundColor: COL.orange, borderColor: COL.orange },
+    ];
+    if (!priceChart) {
+      const seviyeEtiket = { id: "seviyeEtiket", afterDatasetsDraw(c) {
+        const cx = c.ctx, a = c.chartArea;
+        cx.save(); cx.font = "600 11px system-ui, sans-serif"; cx.textBaseline = "middle";
+        c.data.datasets.forEach((dd, i) => {
+          if (!["giriş", "kâr al", "stop"].includes(dd.label) || !c.isDatasetVisible(i)) return;
+          const yv = dd.data.find((x) => x != null);
+          if (yv == null) return;
+          const yp = c.scales.y.getPixelForValue(yv);
+          if (yp < a.top || yp > a.bottom) return;
+          const t = `${dd.label === "kâr al" ? "TP" : dd.label === "stop" ? "SL" : "giriş"} ${px5(yv)}`;
+          const w = cx.measureText(t).width + 10;
+          cx.fillStyle = dd.borderColor; cx.fillRect(a.right - w, yp - 8, w, 16);
+          cx.fillStyle = "#fff"; cx.fillText(t, a.right - w + 5, yp);
+        });
+        cx.restore(); } };
+      priceChart = chart(pc, { type: "line", data: { labels, datasets: ds }, plugins: [seviyeEtiket], options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+        plugins: { legend: { labels: { filter: (it) => !["en yüksek", "en düşük"].includes(it.text) } },
+          tooltip: { filter: (it) => it.raw != null && !["en yüksek", "en düşük"].includes(it.dataset.label),
+            callbacks: { label: (c) => `${c.dataset.label}: ${px5(c.raw)}` } } },
+        scales: { x: { ticks: { maxTicksLimit: 12, autoSkip: true } }, y: { ticks: { callback: (x) => Number(x).toFixed(4) } } } } });
+    } else {
+      priceChart.data.labels = labels;
+      ds.forEach((x, i) => { priceChart.data.datasets[i].data = x.data; });
+      priceChart.update("none");
+    }
+    // oturum P&L eğrisi
+    const e = o.egri || [];
+    if (!eqChart) {
+      eqChart = chart(ec, { type: "line", data: { labels: e.map((x) => saat(x[0])), datasets: [{ label: "P&L", data: e.map((x) => x[1]),
+        borderColor: COL.teal, backgroundColor: "rgba(13,148,136,0.12)", fill: true, pointRadius: 0 }] },
+        options: { maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { maxTicksLimit: 6 } } } } });
+    } else {
+      eqChart.data.labels = e.map((x) => saat(x[0]));
+      eqChart.data.datasets[0].data = e.map((x) => x[1]);
+      eqChart.update("none");
+    }
+    // işlemler (yalnızca değişince yeniden çiz: kaydırma konumu bozulmasın)
+    const key = JSON.stringify((d.islemler || []).length);
+    if (key !== lastKey) {
+      lastKey = key;
+      const cols = ["yon", "giris_zaman", "giris", "kar_al", "stop", "cikis_zaman", "cikis", "sure_dk", "pip", "usd", "neden"];
+      const rows = (d.islemler || []).slice().reverse().map((t) => cols.map((c) => t[c]));
+      trBox.replaceChildren(rows.length ? dataTable({ columns: cols, rows }, { maxH: 360, filter: false,
+        labels: { yon: "yön", giris_zaman: "giriş", giris: "giriş fiyatı", kar_al: "TP", stop: "SL", cikis_zaman: "çıkış", cikis: "çıkış fiyatı", sure_dk: "dk", pip: "pip", usd: "USD", neden: "neden" },
+        render: { yon: yonTag, giris_zaman: tarihSaat, cikis_zaman: tarihSaat, giris: px5, kar_al: px5, stop: px5, cikis: px5,
+          sure_dk: (x) => NF[0].format(x), usd: (x) => NF[0].format(x), pip: (x) => NF[1].format(x) }, signColor: ["pip", "usd"] })
+        : h("div", { class: "muted" }, "Bu oturumda henüz kapanmış işlem yok."));
+    }
+  }
+  async function refresh() {
+    try { draw(await api("/api/eurusd/canli")); } catch (e) { stat.textContent = `Panel sunucusuna ulaşılamadı: ${e.message}`; }
+  }
+  refresh();
+  S.liveTimer = setInterval(refresh, 2000);
+};
+
 // ====================================================================== yönlendirme, durum, iş takibi
 async function render() {
+  if (S.liveTimer) { clearInterval(S.liveTimer); S.liveTimer = null; }
   destroyCharts();
   const v = $("#view");
   v.replaceChildren();

@@ -43,7 +43,13 @@ class ModelConfig:
     # Kuantum-biliş modeli: her özellik bir SU(2) dönmesi; dönmeler
     # olayların zaman sırasına göre uygulanır, bu yüzden A→B ≠ B→A.
     learning_rate: float = 0.03
-    epochs: int = 200
+    epochs: int = 600             # en fazla; doğrulama AUC'si düzelmezse erken durur
+    restarts: int = 3             # farklı rastgele başlangıç; en iyi doğrulama kaybı seçilir
+    val_fraction: float = 0.2     # eğitim diliminin sonundaki bu kısım doğrulama (kronolojik)
+    patience: int = 150           # bu kadar epoch doğrulama AUC'si iyileşmezse dur
+    min_epochs: int = 100         # bundan önce durma / seçme yok
+    eval_every: int = 10          # doğrulama kontrol sıklığı (epoch)
+    balanced: bool = True         # yukarı/aşağı eşit ağırlık: dönemin trendi modele yön eğilimi olarak girmesin
     l2: float = 1e-3
     fd_eps: float = 1e-4          # sayısal türev adımı
     batch_size: int = 8000

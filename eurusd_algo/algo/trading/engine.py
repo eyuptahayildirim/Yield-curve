@@ -76,6 +76,23 @@ class PaperEngine:
                     t.sl_px, t.tp_px = round(t.sl_px + shift, 5), round(t.tp_px + shift, 5)
         L.mark(ts, mid)
 
+    def check_stops(self, ts, bid, ask) -> str | None:
+        """Canlıda her kotasyonda: açık pozisyonun stop'u ya da kâr al'ı dakika dolmadan değdiyse hemen kapat."""
+        t = self.ledger.open_trade
+        if t is None or math.isnan(t.sl_px) or math.isnan(t.tp_px):
+            return None
+        long = t.side == "LONG"
+        px = bid if long else ask               # kapanışta kullanılacak fiyat
+        reason = None
+        if (long and px <= t.sl_px) or (not long and px >= t.sl_px):
+            reason = "breakeven stop" if t.sl_px == t.entry_px else "stop"
+        elif (long and px >= t.tp_px) or (not long and px <= t.tp_px):
+            reason = "kâr al"
+        if reason:
+            side = "SELL" if long else "BUY"
+            self.ledger.apply_fill(self.broker.execute(ts, side, t.qty_eur, bid, ask, reason))
+        return reason
+
     def run(self, feed, on_progress: Callable[["PaperEngine", object], None] | None = None,
             every: int = 1440) -> Ledger:
         last = None

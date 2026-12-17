@@ -38,7 +38,9 @@ dosyaları okur.
 Sonra `python main.py check` (verinin doğru okunduğunu gösterir), `train`, `paper`.
 Format ayrıntıları: [VERI_FORMATI.md](VERI_FORMATI.md).
 
-**Canlı (sanal para).**
+**Canlı (sanal para).** En kolayı panelden: DİBS panelinde **EURUSD > Canlı trade** sayfası,
+kaynak seçip **Trade başlat**. Sayfa günlük grafiği, açık pozisyonun giriş / kâr al / stop
+çizgilerini ve 0'dan başlayan oturum P&L'ini gösterir. Komut satırından da çalışır:
 
 ```bash
 python main.py live --source excel    # şablondaki "Canli" sayfası açıkken; BDP hücrelerini saniyede bir okur (xlwings)
@@ -49,7 +51,10 @@ python main.py live --source replay   # prova: son günün verisini canlıymış
 Her dakika kapanışında öneri güncellenir (`outputs/oneri.json` ve sayfanın en üstündeki kart):
 **AL / SAT / BEKLE / POZİSYONDA**, giriş, stop loss, take profit, en geç kapanış saati.
 Gelen her kotasyon `data/live/` altına yazılır; bu da zamanla saniyelik eğitim verisi olur.
-Program kapanıp açılırsa sanal hesap kaldığı yerden devam eder (`outputs/live_state.pkl`).
+Panelden ya da `--yeni-oturum` ile başlatılınca P&L sıfırdan sayılır (eski oturum
+`outputs/canli/arsiv/` altına alınır); bayrak olmadan komut satırından açılırsa sanal hesap kaldığı
+yerden devam eder. Oturum durumu `outputs/canli/durum.json` dosyasındadır (panel bunu okur).
+Stop ve kâr al her kotasyonda kontrol edilir, dakika sonunu beklemez.
 
 ## GS market depth ekranı (API yok)
 

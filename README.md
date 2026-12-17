@@ -515,7 +515,13 @@ göndermez. DİBS eğrisiyle aynı Python ortamını kullanır; ek paket gerekme
 |---|---|
 | `7_EURUSD_Deneme.bat` | Bloomberg'siz deneme: sentetik veri, eğitim, sanal trade, P&L sayfası |
 | `8_EURUSD_Bloomberg.bat` | Bloomberg'den 1 dk bid/ask çeker (yalnızca daha önce çekilmemiş kısım), eğitir, P&L sayfasını açar |
-| `9_EURUSD_Canli.bat` | Canlı Bloomberg fiyatıyla sanal trade |
+
+Canlı sanal trade panelden yürür: **EURUSD > Canlı trade** sayfasında veri kaynağını seçip
+**Trade başlat**'a basın (Bloomberg API, açık Bloomberg Excel ya da Bloomberg'siz prova). Sayfada
+EURUSD günlük grafiği (1 dk), açık pozisyonun girişi, kâr al (TP) ve stop (SL) çizgileri, alış/satış
+işaretleri ve 0'dan başlayan oturum P&L'i (gerçekleşen, açık K/Z, işlem başına kâr, kazanma oranı,
+kâr faktörü, maks. düşüş) 2 saniyede bir yenilenir. Her başlatma yeni oturumdur; önceki oturumun
+işlemleri `eurusd_algo/outputs/canli/arsiv/` altına alınır. Panel kapanınca canlı trade de durur.
 
 Panelde Çalıştır menüsünde de iki EURUSD işi var. Çekilen veri `eurusd_algo/data/raw/` içinde
 haftalık dosyalarda birikir, sonuçlar `eurusd_algo/outputs/pnl.html` sayfasındadır. Ayrıntılar,
