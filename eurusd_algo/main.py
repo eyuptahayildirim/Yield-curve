@@ -3,6 +3,7 @@
 Veri
   python main.py excel-template            # Bloomberg Excel şablonu → bloomberg/EURUSD_bloomberg_sablon.xlsx
   python main.py fetch --days 120          # blpapi ile 1 dk bid/ask geçmişi → data/raw/ (Terminal açık makinede)
+                                           #   artımlı: sadece son kayıttan sonrası çekilir; --full baştan çeker
   python main.py sample --days 40          # gerçek veri yokken sentetik veri (data/sample/)
   python main.py check                     # veriyi oku, özet yazdır
 
@@ -54,20 +55,32 @@ def data_dir(cfg, override: str | None) -> str:
 
 
 def load_bars(cfg, ddir: str) -> pd.DataFrame:
+    """Ham dosyaları barlara çevirir. Her dosya bir kez okunur ve data/store/ içine kaydedilir;
+    sonraki çalıştırmalarda sadece yeni ya da değişmiş dosyalar okunur."""
     paths = data_files(ddir, cfg.data.file_glob)
     if not paths:
         sys.exit(f"Veri yok: {ddir}. Önce `python main.py sample` çalıştır ya da dosyaları data/raw/ içine koy.")
-    key = hashlib.md5(json.dumps([(p, os.path.getmtime(p)) for p in paths] + [cfg.data.__dict__]).encode()).hexdigest()[:12]
-    cache = Path(cfg.report.out_dir) / "cache" / f"bars_{key}.pkl"
-    if cache.exists():
-        bars = pd.read_pickle(cache)
-    else:
-        print(f"{len(paths)} dosya okunuyor…")
-        ticks = load_ticks(cfg.data, paths)
-        print("Veri özeti:", json.dumps(summarize(ticks, cfg.data), indent=2))
-        bars = to_bars(ticks, cfg.data)
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        bars.to_pickle(cache)
+    store = ROOT / "data" / "store"
+    store.mkdir(parents=True, exist_ok=True)
+    cfg_key = hashlib.md5(json.dumps(cfg.data.__dict__, sort_keys=True, default=str).encode()).hexdigest()[:8]
+    parts, fresh = [], 0
+    for p in paths:
+        st = os.stat(p)
+        key = hashlib.md5(f"{os.path.abspath(p)}|{st.st_size}|{st.st_mtime_ns}|{cfg_key}".encode()).hexdigest()[:12]
+        cache = store / f"{Path(p).stem}_{key}.pkl"
+        if cache.exists():
+            parts.append(pd.read_pickle(cache))
+            continue
+        for old in store.glob(f"{Path(p).stem}_*.pkl"):   # aynı dosyanın eski sürümü
+            old.unlink()
+        b = to_bars(load_ticks(cfg.data, [p]), cfg.data)
+        b.to_pickle(cache)
+        parts.append(b)
+        fresh += 1
+    if fresh:
+        print(f"{fresh} yeni/değişmiş dosya okundu ve depoya yazıldı, {len(paths) - fresh} dosya depodan geldi.")
+    bars = pd.concat(parts).sort_index()
+    bars = bars[~bars.index.duplicated(keep="last")]
     bars = attach_depth(bars, load_depth(cfg.data.depth_dir), cfg.data.bar_seconds)
     return add_sigma(bars, cfg.strategy.vol_window, cfg.data.pip)
 
@@ -88,14 +101,19 @@ def cmd_check(cfg, args):
 def cmd_train(cfg, args):
     bars = load_bars(cfg, data_dir(cfg, args.data))
     f = build_features(bars, cfg.features)
-    model, report = train_and_report(f, cfg.model, cfg.strategy.entry_edge)
+    model, report = train_and_report(f, cfg.model, cfg.strategy.entry_edge,
+                                     qq_lookback=cfg.features.salience_lookback)
     model.save(cfg.model.params_path, meta={"test_period": report["test_period"]})
     Path(cfg.report.out_dir, "model_report.json").write_text(json.dumps(report, indent=2))
     for split in ("train", "test"):
-        q, l = report[split]["qcog"], report[split]["logistic"]
-        print(f"{split:5s}  kuantum isabet {q['accuracy']:.3f} AUC {q['auc']:.3f} | "
-              f"lojistik isabet {l['accuracy']:.3f} AUC {l['auc']:.3f} | yukarı oranı {report[split]['base_rate_up']:.3f}")
+        r = report[split]
+        q, l, lo = r["qcog"], r["logistic"], r["logistic_order"]
+        print(f"{split:5s}  AUC kuantum {q['auc']:.3f} | lojistik {l['auc']:.3f} | sıralı lojistik {lo['auc']:.3f} "
+              f"| yukarı oranı {r['base_rate_up']:.3f}")
     print("Sıra teşhisi:", json.dumps(report["order_diagnostics"], indent=2))
+    print("QQ testi:", json.dumps(report["qq_test"]["summary"], ensure_ascii=False))
+    for row in report["qq_test"]["pairs"]:
+        print(f"  {row['pair']:20s} sıra z {row['order_z']:+6.2f}  q z {row['q_z']:+6.2f}  {row['verdict']}")
 
 
 def _load_model(cfg) -> QCogModel:
@@ -172,7 +190,7 @@ def cmd_live(cfg, args):
 def cmd_fetch(cfg, args):
     from algo.bloomberg import fetch_history
 
-    paths = fetch_history(cfg.data.raw_dir, args.days, cfg.live.ticker)
+    paths = fetch_history(cfg.data.raw_dir, args.days, cfg.live.ticker, full=args.full)
     print(f"{len(paths)} dosya → {cfg.data.raw_dir}")
 
 
@@ -227,6 +245,7 @@ def main():
     ap.add_argument("--image", help="depth-calibrate: ekran yerine bu görüntüyü kullan")
     ap.add_argument("--no-ocr", action="store_true", help="depth-capture: sadece çubuk yükseklikleri")
     ap.add_argument("--seconds", type=float, help="depth-capture: bu kadar saniye sonra dur")
+    ap.add_argument("--full", action="store_true", help="fetch: depoyu yok sayıp son --days günü baştan çek")
     args = ap.parse_args()
     cfg = load_config(args.config)
     if args.cmd in ("sample", "fetch") and args.days is None:

@@ -85,30 +85,65 @@ def intraday_bars(session, ticker: str, event: str, start: dt.datetime, end: dt.
     return s
 
 
-def fetch_history(out_dir: str, days: int = 120, ticker: str = "EURUSD Curncy", extras: bool = True,
-                  log=print) -> list[str]:
-    """Son `days` günün 1 dk bid/ask (+ ek veriler) barlarını haftalık CSV olarak yazar.
+def _last_saved(out: Path) -> dt.datetime | None:
+    """Daha önce kaydedilmiş dosyalardaki en son zaman (UTC, tz'siz)."""
+    files = sorted(out.glob("EURUSD_bbg_*.csv"))
+    if not files:
+        return None
+    ts = pd.read_csv(files[-1], usecols=["timestamp_utc"])["timestamp_utc"]
+    return pd.to_datetime(ts).max().to_pydatetime() if len(ts) else None
 
-    Bloomberg 1 dk bar geçmişi yaklaşık 140 iş günüyle sınırlıdır.
+
+def _merge_write(path: Path, df: pd.DataFrame) -> int:
+    """Haftalık dosyaya ekler: eski satırlar korunur, çakışan zamanlarda yeni veri kazanır."""
+    df = df.copy()
+    df.index = df.index.strftime("%Y-%m-%d %H:%M:%S")
+    df.index.name = "timestamp_utc"
+    if path.exists():
+        old = pd.read_csv(path, index_col="timestamp_utc")
+        df = pd.concat([old, df])
+        df = df[~df.index.duplicated(keep="last")].sort_index()
+    df.to_csv(path)
+    return len(df)
+
+
+def fetch_history(out_dir: str, days: int = 120, ticker: str = "EURUSD Curncy", extras: bool = True,
+                  full: bool = False, log=print) -> list[str]:
+    """1 dk bid/ask (+ ek veriler) barlarını haftalık CSV'lere yazar (yerel veri deposu).
+
+    Artımlıdır: daha önce çekilmiş veri tekrar çekilmez. Klasörde dosya varsa sadece
+    en son kaydedilen andan bugüne kadar olan kısım istenir ve ilgili haftanın
+    dosyasına eklenir. `full=True` son `days` günü baştan çeker (eski dosyalar
+    silinmez, üzerine birleştirilir). Bloomberg 1 dk geçmişi ~140 iş günüyle sınırlı
+    olduğu için düzenli çekmek, zamanla bu sınırdan uzun bir arşiv biriktirir.
     """
-    s = _session("//blp/refdata")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     end = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
     start = end - dt.timedelta(days=days)
+    last = None if full else _last_saved(out)
+    if last is not None:
+        if last >= end - dt.timedelta(minutes=1):
+            log("Veri deposu güncel, Bloomberg'e istek gönderilmedi.")
+            return []
+        start = max(start, last - dt.timedelta(minutes=5))   # küçük örtüşme: son bar kesin tamamlansın
+        log(f"Depoda {last:%Y-%m-%d %H:%M} UTC'ye kadar veri var; sadece sonrası çekiliyor.")
+
+    s = _session("//blp/refdata")
     paths = []
     try:
         cur = start
-        while cur < end:   # haftalık parçalar (istek boyutu ve dosya boyutu makul kalsın)
-            nxt = min(cur + dt.timedelta(days=7), end)
+        while cur < end:   # hafta sınırlarında böl: her dosya bir hafta (pazartesi 00:00 UTC'den)
+            monday = (cur - dt.timedelta(days=cur.weekday())).replace(hour=0, minute=0)
+            nxt = min(monday + dt.timedelta(days=7), end)
             bid = intraday_bars(s, ticker, "BID", cur, nxt)
             ask = intraday_bars(s, ticker, "ASK", cur, nxt)
             if len(bid) and len(ask):
                 df = pd.DataFrame({"bid": bid, "ask": ask}).dropna()
                 try:
-                    last = intraday_bars(s, ticker, "TRADE", cur, nxt)
-                    if len(last):
-                        df["last"] = last.reindex(df.index)
+                    lastpx = intraday_bars(s, ticker, "TRADE", cur, nxt)
+                    if len(lastpx):
+                        df["last"] = lastpx.reindex(df.index)
                 except Exception:
                     pass
                 if extras:
@@ -119,11 +154,10 @@ def fetch_history(out_dir: str, days: int = 120, ticker: str = "EURUSD Curncy", 
                                 df[col] = x.reindex(df.index, method="ffill")
                         except Exception as e:
                             log(f"  [uyarı] {tk}: {e}")
-                p = out / f"EURUSD_bbg_{cur:%Y%m%d}.csv"
-                df.index = df.index.strftime("%Y-%m-%d %H:%M:%S")
-                df.to_csv(p, index_label="timestamp_utc")
+                p = out / f"EURUSD_bbg_{monday:%Y%m%d}.csv"
+                n = _merge_write(p, df)
                 paths.append(str(p))
-                log(f"  {p.name}: {len(df):,} satır")
+                log(f"  {p.name}: +{len(df):,} satır (dosyada {n:,})")
             cur = nxt
     finally:
         s.stop()

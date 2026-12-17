@@ -11,7 +11,8 @@ import pandas as pd
 
 from ..config import ModelConfig
 from ..features import model_inputs
-from .baseline import LogisticBaseline
+from .baseline import LogisticBaseline, OrderAwareLogistic
+from .qq import qq_test
 from .qcog import QCogModel
 
 
@@ -78,11 +79,14 @@ def fit_qcog(train: pd.DataFrame, cfg: ModelConfig, log=print) -> QCogModel:
     return model
 
 
-def train_and_report(f: pd.DataFrame, cfg: ModelConfig, edge: float, log=print) -> tuple[QCogModel, dict]:
+def train_and_report(f: pd.DataFrame, cfg: ModelConfig, edge: float, log=print,
+                     qq_lookback: int = 120) -> tuple[QCogModel, dict]:
     tr, te = split(f, cfg.train_fraction)
     log(f"Eğitim: {len(tr)} bar ({tr.index[0]} → {tr.index[-1]}), test: {len(te)} bar")
     model = fit_qcog(tr, cfg, log)
-    base = LogisticBaseline(cfg.l2).fit(*model_inputs(tr)[:1], tr["y"].to_numpy())
+    Xtr, otr = model_inputs(tr)
+    base = LogisticBaseline(cfg.l2).fit(Xtr, tr["y"].to_numpy())
+    base_ord = OrderAwareLogistic(cfg.l2).fit(Xtr, tr["y"].to_numpy(), otr)
 
     report = {}
     for name, d in (("train", tr), ("test", te)):
@@ -90,9 +94,11 @@ def train_and_report(f: pd.DataFrame, cfg: ModelConfig, edge: float, log=print) 
         y, r = d["y"].to_numpy(), d["fwd_ret"].to_numpy()
         report[name] = {"qcog": evaluate(model, X, o, y, r, edge),
                         "logistic": evaluate(base, X, o, y, r, edge),
+                        "logistic_order": evaluate(base_ord, X, o, y, r, edge),
                         "base_rate_up": float(y.mean())}
     Xte, ote = model_inputs(te)
     report["order_diagnostics"] = model.order_effect(Xte[:5000], ote[:5000])
+    report["qq_test"] = qq_test(f, qq_lookback)   # sadece olay yönlerini kullanır, etiketi değil
     report["train_period"] = [str(tr.index[0]), str(tr.index[-1])]
     report["test_period"] = [str(te.index[0]), str(te.index[-1])]
     return model, report

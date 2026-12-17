@@ -111,16 +111,30 @@ def _model_section(model_report: dict | None) -> str:
         return ""
     rows = []
     for split in ("train", "test"):
-        for name in ("qcog", "logistic"):
+        for name, label in (("qcog", "kuantum"), ("logistic", "lojistik (klasik)"),
+                            ("logistic_order", "sıralı lojistik (klasik + sıra)")):
+            if name not in model_report[split]:
+                continue
             m = model_report[split][name]
-            rows.append({"set": split, "model": "kuantum" if name == "qcog" else "lojistik (klasik)",
+            rows.append({"set": split, "model": label,
                          "isabet": f"{m['accuracy']:.3f}", "log_loss": f"{m['log_loss']:.4f}", "AUC": f"{m['auc']:.3f}",
                          "sinyal payı": f"{m['signal_share']:.2f}", "sinyalde isabet": f"{m['hit_rate_on_signal']:.3f}"})
     od = model_report["order_diagnostics"]
     return (f"<h2>Model (test dönemi dahil)</h2>{_table(pd.DataFrame(rows))}"
             f"<p class='mut'>Sıra etkisi: aynı olaylar ters sırayla gelseydi olasılık ortalama "
             f"{od['mean_abs_order_effect']*100:.2f} puan değişirdi. Sıradan bağımsız (klasik) ortalamaya göre girişim farkı: "
-            f"{od['mean_abs_interference']*100:.2f} puan.</p>")
+            f"{od['mean_abs_interference']*100:.2f} puan.</p>{_qq_section(model_report.get('qq_test'))}")
+
+
+def _qq_section(qq: dict | None) -> str:
+    if not qq:
+        return ""
+    if not qq["pairs"]:
+        return "<h2>QQ eşitliği testi</h2><p class='mut'>Yeterli olay çifti yok.</p>"
+    return ("<h2>QQ eşitliği testi</h2><p class='mut'>|q_z| ≥ 2 ise sıra etkisi projeksiyon (kuantum) modeliyle açıklanamaz. "
+            "Sıra etkisi anlamlı (|order_z| ≥ 2) ve |q_z| &lt; 2 ise QQ ile uyumludur, ama piyasada olay sırası rastgele "
+            "atanmadığı için bu tek başına kuantum yapının kanıtı değildir; klasik sentetik veride de birkaç çift bu sonucu verir.</p>"
+            + _table(pd.DataFrame(qq["pairs"])))
 
 
 def _local(ts, tz: str) -> str:

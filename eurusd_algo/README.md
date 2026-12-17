@@ -28,6 +28,12 @@ son **3-6 ay 1 dakikalık bid ve ask** (Bloomberg 1 dk geçmişi yaklaşık 140 
    Bid_1dk ve Ask_1dk sayfalarındaki BDH formülleri veriyi çeker. Değer olarak kaydedip `data/raw/` içine koy.
    DXY, US2Y, DE2Y, VOL1M sayfaları isteğe bağlı (faiz farkı ve dolar endeksi "makro" özelliğine girer).
 2. **Python (blpapi), Terminal açık makinede:** `python main.py fetch --days 120` aynı veriyi doğrudan `data/raw/`'a yazar.
+   Çekim artımlıdır: veri bir kez çekilip haftalık dosyalara kaydedilir, sonraki `fetch` sadece son kayıttan
+   sonrasını ister. Düzenli çalıştırınca Bloomberg'in ~140 günlük sınırından uzun bir arşiv birikir.
+   `--full` son `--days` günü baştan çeker.
+
+Okunan her dosya `data/store/` içine de kaydedilir; `train`/`paper` her çalıştığında sadece yeni ya da değişmiş
+dosyaları okur.
 
 Sonra `python main.py check` (verinin doğru okunduğunu gösterir), `train`, `paper`.
 Format ayrıntıları: [VERI_FORMATI.md](VERI_FORMATI.md).
@@ -93,8 +99,18 @@ Piyasanın "inanç durumu" iki boyutlu karmaşık bir vektör (qubit). Her piyas
 ortalamadan sapma, volatilite şoku, spread, derinlik dengesizliği, makro) bu durumu kendi ekseninde
 döndürür. Dönmeler olayların yaşandığı sırayla uygulanır; farklı eksenlerdeki dönmeler değişmeli
 olmadığı için "A sonra B" ile "B sonra A" farklı olasılık verir (Kolmogorov dışı, girişim terimleri var).
-P(yukarı) Born kuralıyla ölçülür. Aynı özelliklerle eğitilen lojistik regresyon karşılaştırma olarak raporlanır;
-kuantum model onu geçemiyorsa ek karmaşıklık bir şey kazandırmıyor demektir.
+P(yukarı) Born kuralıyla ölçülür.
+
+Eğitim raporu üç modeli yan yana koyar:
+- **lojistik:** aynı özellikler, sıra bilgisi yok.
+- **sıralı lojistik:** aynı özellikler + hangi olayın önce geldiği (klasik olasılık).
+- **kuantum:** yukarıdaki model.
+
+Sıralı lojistik düz lojistiği geçiyorsa sıra bilgisi değerlidir; kuantum sıralı lojistiği de geçiyorsa
+sıra etkisini kuantum yapı daha iyi açıklıyordur. Ayrıca **QQ eşitliği testi** (Wang & Busemeyer, PNAS 2014)
+her olay çifti için sıra etkisinin kuantum projeksiyon modeliyle uyumlu olup olmadığını gösterir
+(`algo/model/qq.py`). Piyasada olay sırası rastgele atanmadığı için "uyumlu" sonucu tek başına kanıt değildir;
+klasik sentetik veride de birkaç çift bu sonucu verir, gerçek veriyi o tabloyla karşılaştır.
 
 ## Dosyalar
 
@@ -106,7 +122,7 @@ kuantum model onu geçemiyorsa ek karmaşıklık bir şey kazandırmıyor demekt
 | `algo/depth/` | GS market depth ekran okuyucu (kalibrasyon, çubuk ölçümü, OCR, yakalama döngüsü) |
 | `algo/data/` | Okuma (CSV/Excel/Parquet, Bloomberg sayfaları), 1 dk barlar, sentetik veri |
 | `algo/features.py` | Özellikler ve olay sırası |
-| `algo/model/` | Kuantum-biliş modeli, lojistik karşılaştırma, eğitim |
+| `algo/model/` | Kuantum-biliş modeli, klasik karşılaştırmalar (düz ve sıralı lojistik), QQ testi, eğitim |
 | `algo/trading/` | Strateji (öneri, SL/TP), risk, sanal broker, defter |
 | `algo/reporting/` | P&L sayfası ve CSV'ler |
 | `tests/test_core.py` | `python -m pytest tests` |

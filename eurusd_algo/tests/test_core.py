@@ -141,6 +141,33 @@ def test_bloomberg_workbook_sheets(tmp_path):
     assert len(df) == 50 and abs((df["ask"] - df["bid"]).iloc[0] - 0.00008) < 1e-12
 
 
+def test_precedence_and_order_aware_baseline():
+    from algo.features import precedence
+    from algo.model.baseline import OrderAwareLogistic
+    order = np.array([[0, 1, 2], [2, 1, 0]])
+    assert precedence(order).tolist() == [[1, 1, 1], [-1, -1, -1]]
+    # sonuç sadece sıraya bağlı olsun: düz lojistik göremez, sıralı lojistik görür
+    rng = np.random.default_rng(0)
+    X = rng.standard_normal((4000, 3))
+    o = np.argsort(rng.random((4000, 3)), 1)
+    y = (precedence(o)[:, 0] > 0).astype(float)
+    from algo.model.baseline import LogisticBaseline
+    acc_plain = ((LogisticBaseline().fit(X, y).predict_proba(X) > 0.5) == y).mean()
+    acc_order = ((OrderAwareLogistic().fit(X, y, o).predict_proba(X, o) > 0.5) == y).mean()
+    assert acc_order > 0.95 and acc_plain < 0.6
+
+
+def test_fetch_merge_keeps_old_rows(tmp_path):
+    from algo.bloomberg import _last_saved, _merge_write
+    idx1 = pd.date_range("2025-01-06 00:01", periods=3, freq="min")
+    idx2 = pd.date_range("2025-01-06 00:03", periods=3, freq="min")
+    p = tmp_path / "EURUSD_bbg_20250106.csv"
+    _merge_write(p, pd.DataFrame({"bid": [1.0, 1.0, 1.0], "ask": [1.1, 1.1, 1.1]}, index=idx1))
+    n = _merge_write(p, pd.DataFrame({"bid": [2.0, 2.0, 2.0], "ask": [2.1, 2.1, 2.1]}, index=idx2))
+    assert n == 5
+    assert str(_last_saved(tmp_path)) == "2025-01-06 00:05:00"
+
+
 if __name__ == "__main__":
     import tempfile
     test_fast_path_matches_matrix_math()
@@ -154,4 +181,7 @@ if __name__ == "__main__":
     test_depth_reader_bars()
     with tempfile.TemporaryDirectory() as d:
         test_bloomberg_workbook_sheets(Path(d))
+    test_precedence_and_order_aware_baseline()
+    with tempfile.TemporaryDirectory() as d:
+        test_fetch_merge_keeps_old_rows(Path(d))
     print("tüm testler geçti")

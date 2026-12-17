@@ -58,6 +58,8 @@ def build_features(bars: pd.DataFrame, cfg: FeatureConfig) -> pd.DataFrame:
         flag = (f[k].abs() > cfg.salience_z).to_numpy()
         last = np.maximum.accumulate(np.where(flag, pos, -10**9))
         f[f"age_{k}"] = np.minimum(pos - last, cfg.salience_lookback + 1)
+        # olayın yönü: son eşik aşımındaki işaret (QQ testi için "evet/hayır" cevabı)
+        f[f"sign_{k}"] = np.sign(f[k].where(flag)).ffill().fillna(0.0).to_numpy()
 
     # etiket: H dk sonra mid yukarıda mı? (zaman boşluğu varsa geçersiz)
     H = cfg.horizon
@@ -74,6 +76,14 @@ def event_order(f: pd.DataFrame) -> np.ndarray:
     ages = f[[f"age_{k}" for k in FEATURES]].to_numpy()
     # büyük yaş = eski olay = önce uygulanır; eşitlikte sabit sıra
     return np.argsort(-ages, axis=1, kind="stable")
+
+
+def precedence(order: np.ndarray) -> np.ndarray:
+    """(N, K*(K-1)/2): her (i<j) çifti için +1 = i önce yaşandı, -1 = j önce."""
+    rank = np.argsort(order, axis=1)
+    k = order.shape[1]
+    cols = [np.sign(rank[:, j] - rank[:, i]) for i in range(k) for j in range(i + 1, k)]
+    return np.column_stack(cols).astype(float)
 
 
 def model_inputs(f: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
