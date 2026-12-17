@@ -466,6 +466,8 @@ python kontrol.py                       # = 5_Kontrol.bat
 python kontrol.py --csv data            # çekilmiş veriyi Bloomberg'siz kontrol
 python run_csv.py --data data           # çekilmiş veriyle modeli yeniden çalıştır
 python demo_synthetic.py                # = 2_Deneme_Sentetik.bat
+python eurusd_algo/main.py deneme       # = 7_EURUSD_Deneme.bat
+python eurusd_algo/main.py guncelle     # = 8_EURUSD_Bloomberg.bat
 pip install -r requirements.txt         # = 1_Paketleri_Kur.bat
 ```
 
@@ -502,6 +504,22 @@ ile yeniden üretin (`kurulum/dibs_kurulum.py`, `kurulum/Kurulumu_Baslat.bat`).
 
 Grafikler: `dibs_egri_<tarih>.png` (eğri, PPK yolu, rich/cheap), `dibs_bulut_<tarih>.png`
 (eğri bulutu), `dibs_egri_gecmis_<tarih>.png` (geçmiş).
+
+## 9. EURUSD algo (`eurusd_algo/`)
+
+Aynı kurulum, ayrı bir projeyi de kurar: saniyelik/dakikalık EURUSD bid/ask verisiyle eğitilen,
+1–2 saat pozisyon taşıyan ve **yalnızca sanal hesapla** işlem yapan kuantum-biliş modeli. Gerçek emir
+göndermez. DİBS eğrisiyle aynı Python ortamını kullanır; ek paket gerekmez.
+
+| Dosya | Ne yapar |
+|---|---|
+| `7_EURUSD_Deneme.bat` | Bloomberg'siz deneme: sentetik veri, eğitim, sanal trade, P&L sayfası |
+| `8_EURUSD_Bloomberg.bat` | Bloomberg'den 1 dk bid/ask çeker (yalnızca daha önce çekilmemiş kısım), eğitir, P&L sayfasını açar |
+| `9_EURUSD_Canli.bat` | Canlı Bloomberg fiyatıyla sanal trade |
+
+Panelde Çalıştır menüsünde de iki EURUSD işi var. Çekilen veri `eurusd_algo/data/raw/` içinde
+haftalık dosyalarda birikir, sonuçlar `eurusd_algo/outputs/pnl.html` sayfasındadır. Ayrıntılar,
+veri formatı ve model: `eurusd_algo/README.md`.
 
 ## Model
 

@@ -1,0 +1,11 @@
+# Python 3.9+; Anaconda 2022.05 (numpy 1.21, pandas 1.4) ile test edildi, daha yeni sürümlerle de çalışır.
+numpy>=1.21
+pandas>=1.4
+openpyxl>=3.0      # Excel okuma / şablon
+pillow>=9.0        # ekran görüntüsü işleme (GS derinlik)
+# İsteğe bağlı:
+# mss              # ekran yakalama (depth-capture)
+# pytesseract      # derinlik rakamlarını OCR ile okuma (+ Tesseract programı)
+# xlwings          # canlı modda açık Excel'den BDP okuma (Windows)
+# blpapi           # pip install --index-url=https://blpapi.bloomberg.com/repository/releases/python/simple/ blpapi
+# pytest

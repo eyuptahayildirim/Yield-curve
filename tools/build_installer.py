@@ -52,6 +52,8 @@ def build_bat() -> None:
 # kurulum/ dışarıda: kurulum dosyası kendi içine gömülmesin
 EXCLUDE_DIRS = {".git", "data", "output", "data_synthetic", "output_synthetic", "dist", "kurulum", "__pycache__",
                 ".venv", "venv"}
+EXCLUDE_ANYWHERE = {".git", "__pycache__", ".venv", "venv"}
+EURUSD_EXCLUDE = {"outputs", "store"}
 EXCLUDE_SUFFIX = {".pyc", ".xlsx", ".png", ".jpg"}  # ikili dosyalar gömülmez (Fiyat_Kontrol.xlsx kurulumda üretilir)
 PRESERVE_FILES = ["settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"]
 
@@ -67,7 +69,11 @@ def project_files() -> list[Path]:
     keep = []
     for p in files:
         rel = p.relative_to(ROOT)
-        if any(part in EXCLUDE_DIRS for part in rel.parts) or p.suffix in EXCLUDE_SUFFIX or not p.is_file():
+        # veri/çıktı klasörleri yalnızca en üstte (ve eurusd_algo/ altında) dışarıda; eurusd_algo/algo/data/ koddur
+        top = rel.parts[1] if rel.parts[0] == "eurusd_algo" and len(rel.parts) > 1 else rel.parts[0]
+        if (top in EXCLUDE_DIRS or top in EURUSD_EXCLUDE and rel.parts[0] == "eurusd_algo"
+                or any(part in EXCLUDE_ANYWHERE for part in rel.parts)
+                or p.suffix in EXCLUDE_SUFFIX or not p.is_file()):
             continue
         keep.append(p)
     return sorted(keep, key=lambda p: str(p.relative_to(ROOT)))
@@ -107,7 +113,7 @@ def embed(path: Path) -> str:
 
 TEMPLATE = r'''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""DİBS getiri eğrisi — TEK DOSYALIK KURULUM  (sürüm __VERSION__, üretim __BUILT__)
+"""DİBS getiri eğrisi + EURUSD algo — TEK DOSYALIK KURULUM  (sürüm __VERSION__, üretim __BUILT__)
 
 Çalıştırma
     Windows + Anaconda: yanındaki Kurulumu_Baslat.bat dosyasına çift tıklayın (Anaconda'yı
@@ -132,6 +138,8 @@ Ne yapar
     4) .bat dosyalarının kullanacağı python.exe yolunu _ortam.bat dosyasına yazar.
     5) İsterseniz sentetik (gerçek olmayan) veriyle denemeyi çalıştırır.
     6) Klasörü dosya gezgininde açar ve isterseniz paneli (0_Panel.bat) başlatır.
+    Ayrıca EURUSD algo projesini (eurusd_algo/, sanal trade) aynı klasöre kurar; 7_, 8_ ve 9_
+    ile başlayan .bat dosyaları ve paneldeki EURUSD işleri onu çalıştırır.
 
 Gereksinim: Python 3.9 veya üstü (Python 3.9.12 / Anaconda 2022.05 paket sürümleriyle test edildi).
 
@@ -167,7 +175,7 @@ MIGRATIONS = {
         ('    benchmark_isins=[],', '    benchmark_isins=["TRT130928T38", "TRT160431T35", "TRT050935T13"],'),
     ],
 }
-EMPTY_DIRS = ["data", "output"]
+EMPTY_DIRS = ["data", "output", "eurusd_algo/data/raw", "eurusd_algo/outputs"]
 BLPAPI_INDEX = "https://blpapi.bloomberg.com/repository/releases/python/simple/"
 
 FILES: dict[str, str] = {}
@@ -368,6 +376,12 @@ def main() -> int:
         rc = subprocess.call([sys.executable, "fiyat_kontrol.py", "--sablon"], cwd=str(target))
         if rc != 0:
             say("  Fiyat_Kontrol.xlsx üretilemedi; daha sonra: python fiyat_kontrol.py --sablon")
+    # EURUSD algo Bloomberg Excel şablonu (ikili dosya, burada üretilir)
+    if ortam.installed_version("openpyxl") and (target / "eurusd_algo" / "main.py").exists():
+        rc = subprocess.call([sys.executable, "main.py", "excel-template"], cwd=str(target / "eurusd_algo"),
+                             stdout=subprocess.DEVNULL)
+        if rc != 0:
+            say("  EURUSD Excel şablonu üretilemedi; daha sonra: eurusd_algo klasöründe python main.py excel-template")
     if a.demo or ask("Sentetik veriyle deneme çalıştırılsın mı? (yaklaşık 1 dakika)", False, a.evet):
         say("  Deneme çalışıyor ...")
         rc = subprocess.call([sys.executable, "demo_synthetic.py"], cwd=str(target))
@@ -379,6 +393,11 @@ def main() -> int:
     say("  çalıştırır, sonuçlar (eğri, bulut, rich/cheap, likit olmayan fiyatlar, PPK) panelde görünür.")
     say("  İlk kez: panelde Çalıştır > 'Kurulum ve veri kontrolü' (= 5_Kontrol.bat).")
     say("  Ayrıntılar README.md dosyasında.")
+    say("\nEURUSD algo (eurusd_algo/ klasörü, sanal para):")
+    say("  7_EURUSD_Deneme.bat      Bloomberg'siz deneme: sentetik veri, eğitim, sanal trade, P&L sayfası.")
+    say("  8_EURUSD_Bloomberg.bat   Bloomberg'den 1 dk bid/ask çeker (sadece eksik kısmı), eğitir, P&L sayfasını açar.")
+    say("  9_EURUSD_Canli.bat       Canlı Bloomberg fiyatıyla sanal trade (gerçek emir göndermez).")
+    say("  Ayrıntılar eurusd_algo/README.md dosyasında.")
     if not a.acma:
         open_folder(target)
     if os.name == "nt" and not a.evet and ask("\nPanel şimdi açılsın mı?", True, False):

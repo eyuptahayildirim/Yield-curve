@@ -53,6 +53,12 @@ JOBS = {
     "timesfm": ("TimesFM kurulumu (isteğe bağlı)", ["timesfm_kur.py"],
                 "Google TimesFM 2.5 eğri tahmin modelini ayrı bir Python 3.11 ortamına kurar (~3 GB, birkaç dakika). "
                 "Anaconda ortamına dokunmaz. Sonraki eğri çalıştırmasında tahmine ve geri teste girer."),
+    "eurusd_deneme": ("EURUSD algo: sentetik deneme", ["eurusd_algo/main.py", "deneme"],
+                      "EURUSD algosunu Bloomberg'siz, sentetik veriyle dener: eğitim + sanal trade. "
+                      "Sonuç: eurusd_algo/outputs/pnl.html"),
+    "eurusd_bbg": ("EURUSD algo: Bloomberg güncelle + sanal trade", ["eurusd_algo/main.py", "guncelle"],
+                   "1 dk bid/ask verisinin sadece eksik kısmını çeker, modeli eğitir, sanal trade P&L sayfasını "
+                   "yeniler (eurusd_algo/outputs/pnl.html). Gerçek emir göndermez."),
 }
 EVENT_TYPES = ["TCMB_ALIM", "HAZINE_GERI_ALIM", "HAZINE_IHRAC", "REJIM"]
 EVENT_COLS = ["date", "isin", "type", "amount_mn", "yield_pct", "note"]
