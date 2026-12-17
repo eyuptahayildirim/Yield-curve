@@ -5,3 +5,7 @@
 *.pkl
 __pycache__/
 !algo/data/
+# Bloomberg Excel dosyaları (doldurulunca veri içerir; şablon `python main.py excel-template` ile üretilir)
+/bloomberg/*.xlsx
+/bloomberg/*.xlsm
+/bloomberg/*.csv

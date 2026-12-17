@@ -49,7 +49,7 @@ PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
 # Önceki sürümlerin bu dosyalarının özetleri: sizinki bunlardan biriyle aynıysa (hiç
 # değiştirmediyseniz) yeni sürümle güncellenir; değiştirdiyseniz korunur.
 SHIPPED_HASHES: dict = {
-    'settings.py': ['1f802e1a07df1f416469817c763a7307738a02a9cf587f874750f19491698630', '647b8c2b2c6423dc639943142bd9cbdfe459e16840b7c84d8693205e3f83aee3', '6f757775a766b530592111118d86e12f846137b9a03ec7b824d7de72215f88ec', '80b8616c0b1bd2686b87d0a8504071a71eca31a0e9f1524bea245a8ca99f4cee', '90309285914ae211ba99e3e6de6a3edf3a662ca8798cdbbd9a8d15274f43ad98', 'ceff7a7ce73ccc12dd24bde94b9568a0d55e0cb299d99cd59c911ab34c402cfc'],
+    'settings.py': ['1f802e1a07df1f416469817c763a7307738a02a9cf587f874750f19491698630', '6f757775a766b530592111118d86e12f846137b9a03ec7b824d7de72215f88ec'],
     'universe.csv': ['09fee36fe90678322ca5c8ce880a191f27564600fe6725514f1f11452edcf5d1'],
     'events.csv': ['0a2b0a056428994767fbdf324c47307fbb440d83bcc645a93408a715dbbc8e64'],
     'ppk_scenarios.csv': ['776cce824f2e3d23eda3df6103c68e9125210a1523159bd0268afebf51a214d7'],
@@ -7442,6 +7442,10 @@ FILES['eurusd_algo/.gitignore'] = (
     '*.pkl\n'
     '__pycache__/\n'
     '!algo/data/\n'
+    '# Bloomberg Excel dosyaları (doldurulunca veri içerir; şablon `python main.py excel-template` ile üretilir)\n'
+    '/bloomberg/*.xlsx\n'
+    '/bloomberg/*.xlsm\n'
+    '/bloomberg/*.csv\n'
 )
 
 FILES['eurusd_algo/README.md'] = (
