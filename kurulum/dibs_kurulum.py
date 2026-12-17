@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""DİBS getiri eğrisi + EURUSD algo — TEK DOSYALIK KURULUM  (sürüm 0.8.2, üretim 2026-12-17)
+"""DİBS getiri eğrisi + EURUSD algo — TEK DOSYALIK KURULUM  (sürüm 0.8.3, üretim 2026-12-17)
 
 Çalıştırma
     Windows + Anaconda: yanındaki Kurulumu_Baslat.bat dosyasına çift tıklayın (Anaconda'yı
@@ -43,7 +43,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.8.2"
+VERSION = "0.8.3"
 BUILT = "2026-12-17"
 PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
 # Önceki sürümlerin bu dosyalarının özetleri: sizinki bunlardan biriyle aynıysa (hiç
@@ -1127,7 +1127,7 @@ FILES['demo_synthetic.py'] = (
 
 FILES['dibs_curve/__init__.py'] = (
     '"""DİBS getiri eğrisi — trading odaklı, iki katmanlı model."""\n'
-    '__version__ = "0.8.2"\n'
+    '__version__ = "0.8.3"\n'
 )
 
 FILES['dibs_curve/analytics.py'] = (
@@ -11934,6 +11934,7 @@ FILES['panel.py'] = (
     'import importlib\n'
     'import io\n'
     'import json\n'
+    'import math\n'
     'import os\n'
     'import shutil\n'
     'import socketserver\n'
@@ -12004,6 +12005,21 @@ FILES['panel.py'] = (
     '        except ValueError:\n'
     '            return x\n'
     '    return {"columns": cols, "rows": [[conv(x) for x in r] for r in body]}\n'
+    '\n'
+    '\n'
+    'def _json_safe(o):\n'
+    '    if isinstance(o, float):\n'
+    '        return o if math.isfinite(o) else None\n'
+    '    if isinstance(o, dict):\n'
+    '        return {k: _json_safe(v) for k, v in o.items()}\n'
+    '    if isinstance(o, (list, tuple)):\n'
+    '        return [_json_safe(v) for v in o]\n'
+    '    if hasattr(o, "item") and not isinstance(o, (str, bytes)):   # numpy sayıları\n'
+    '        try:\n'
+    '            return _json_safe(o.item())\n'
+    '        except Exception:\n'
+    '            return str(o)\n'
+    '    return o\n'
     '\n'
     '\n'
     'def _json_file(path: Path):\n'
@@ -12511,7 +12527,9 @@ FILES['panel.py'] = (
     '        self.wfile.write(body)\n'
     '\n'
     '    def _json(self, obj, code: int = 200):\n'
-    '        self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"), TYPES[".json"])\n'
+    '        # NaN/Infinity geçerli JSON değil: tarayıcı tüm yanıtı reddeder (sayfa boş kalır) → null\n'
+    '        self._send(code, json.dumps(_json_safe(obj), ensure_ascii=False, default=str, allow_nan=False).encode("utf-8"),\n'
+    '                   TYPES[".json"])\n'
     '\n'
     '    def _file(self, path: Path, download: bool = False):\n'
     '        if not path.exists() or not path.is_file():\n'

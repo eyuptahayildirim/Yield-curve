@@ -18,6 +18,7 @@ import http.server
 import importlib
 import io
 import json
+import math
 import os
 import shutil
 import socketserver
@@ -88,6 +89,21 @@ def _csv_table(path: Path, last: int | None = None) -> dict | None:
         except ValueError:
             return x
     return {"columns": cols, "rows": [[conv(x) for x in r] for r in body]}
+
+
+def _json_safe(o):
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _json_safe(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_json_safe(v) for v in o]
+    if hasattr(o, "item") and not isinstance(o, (str, bytes)):   # numpy sayıları
+        try:
+            return _json_safe(o.item())
+        except Exception:
+            return str(o)
+    return o
 
 
 def _json_file(path: Path):
@@ -595,7 +611,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, obj, code: int = 200):
-        self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"), TYPES[".json"])
+        # NaN/Infinity geçerli JSON değil: tarayıcı tüm yanıtı reddeder (sayfa boş kalır) → null
+        self._send(code, json.dumps(_json_safe(obj), ensure_ascii=False, default=str, allow_nan=False).encode("utf-8"),
+                   TYPES[".json"])
 
     def _file(self, path: Path, download: bool = False):
         if not path.exists() or not path.is_file():
