@@ -222,7 +222,7 @@ class BlpapiLive:
                 if et == blpapi.Event.SUBSCRIPTION_STATUS:
                     for msg in ev:
                         t = str(msg.messageType())
-                        if t != "SubscriptionStarted":
+                        if t in ("SubscriptionFailure", "SubscriptionTerminated"):
                             self.log(f"[Bloomberg] {t}: {msg}")
                     yield pd.Timestamp.now(tz="UTC"), None
                     continue

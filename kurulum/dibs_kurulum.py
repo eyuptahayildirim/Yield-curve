@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""DİBS getiri eğrisi + EURUSD algo — TEK DOSYALIK KURULUM  (sürüm 0.8.4, üretim 2026-12-18)
+"""DİBS getiri eğrisi + EURUSD algo — TEK DOSYALIK KURULUM  (sürüm 0.8.5, üretim 2026-12-18)
 
 Çalıştırma
     Windows + Anaconda: yanındaki Kurulumu_Baslat.bat dosyasına çift tıklayın (Anaconda'yı
@@ -43,7 +43,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.8.4"
+VERSION = "0.8.5"
 BUILT = "2026-12-18"
 PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
 # Önceki sürümlerin bu dosyalarının özetleri: sizinki bunlardan biriyle aynıysa (hiç
@@ -1127,7 +1127,7 @@ FILES['demo_synthetic.py'] = (
 
 FILES['dibs_curve/__init__.py'] = (
     '"""DİBS getiri eğrisi — trading odaklı, iki katmanlı model."""\n'
-    '__version__ = "0.8.4"\n'
+    '__version__ = "0.8.5"\n'
 )
 
 FILES['dibs_curve/analytics.py'] = (
@@ -7854,7 +7854,7 @@ FILES['eurusd_algo/algo/bloomberg.py'] = (
     '                if et == blpapi.Event.SUBSCRIPTION_STATUS:\n'
     '                    for msg in ev:\n'
     '                        t = str(msg.messageType())\n'
-    '                        if t != "SubscriptionStarted":\n'
+    '                        if t in ("SubscriptionFailure", "SubscriptionTerminated"):\n'
     '                            self.log(f"[Bloomberg] {t}: {msg}")\n'
     '                    yield pd.Timestamp.now(tz="UTC"), None\n'
     '                    continue\n'
@@ -9124,13 +9124,31 @@ FILES['eurusd_algo/algo/live.py'] = (
     '                         json.dumps(durum, ensure_ascii=False, default=str).encode("utf-8"))\n'
     '\n'
     '    def _safe_write(self, path: Path, data: bytes) -> bool:\n'
+    '        """Önce .tmp + yer değiştirme (yarım dosya olmasın). Windows\'ta hedef dosya açıksa ya da\n'
+    '        OneDrive/antivirüs tutuyorsa yer değiştirme reddedilir; o zaman dosyanın içine doğrudan\n'
+    '        yazılır (panel yarım okursa son iyi durumu gösterir)."""\n'
     '        tmp = path.with_name(path.name + ".tmp")\n'
-    '        for i in range(8):\n'
+    '        err = None\n'
+    '        if not getattr(self, "_no_replace", False):\n'
+    '            for i in range(3):\n'
+    '                try:\n'
+    '                    tmp.write_bytes(data)\n'
+    '                    tmp.replace(path)\n'
+    '                    self._replace_fail = 0\n'
+    '                    return True\n'
+    '                except OSError as e:          # PermissionError [WinError 5/32]\n'
+    '                    err = e\n'
+    '                    time.sleep(0.05 * (i + 1))\n'
+    '            self._replace_fail = getattr(self, "_replace_fail", 0) + 1\n'
+    '            if self._replace_fail >= 5:       # sürekli reddediliyorsa bundan sonra doğrudan yaz\n'
+    '                self._no_replace = True\n'
+    '        for i in range(5):\n'
     '            try:\n'
-    '                tmp.write_bytes(data)\n'
-    '                tmp.replace(path)\n'
+    '                with open(path, "r+b" if path.exists() else "wb") as f:\n'
+    '                    f.write(data)\n'
+    '                    f.truncate()\n'
     '                return True\n'
-    '            except OSError as e:          # PermissionError [WinError 5/32]: dosya o an açık\n'
+    '            except OSError as e:\n'
     '                err = e\n'
     '                time.sleep(0.05 * (i + 1))\n'
     '        self._write_fail = getattr(self, "_write_fail", 0) + 1\n'
@@ -10909,6 +10927,7 @@ FILES['eurusd_algo/requirements.txt'] = (
 
 FILES['eurusd_algo/tests/test_core.py'] = (
     '"""Temel kontroller: python -m pytest tests  (ya da python tests/test_core.py)"""\n'
+    'import json\n'
     'import sys\n'
     'from pathlib import Path\n'
     '\n'
@@ -11152,7 +11171,9 @@ FILES['eurusd_algo/tests/test_core.py'] = (
     '            r.on_quote(t0 + pd.Timedelta(seconds=k), {"bid": 1.0716, "ask": 1.0717})\n'
     '    finally:\n'
     '        Path.replace = orig\n'
-    '    assert len(r.live_ticks) == 2 and any("yazılamadı" in m for m in msgs)\n'
+    '    assert len(r.live_ticks) == 2\n'
+    '    d = json.loads((tmp_path / "canli" / "durum.json").read_text(encoding="utf-8"))   # doğrudan yazıldı\n'
+    '    assert d["bid"] == 1.0716 and r._no_replace\n'
     '\n'
     'if __name__ == "__main__":\n'
     '    import tempfile\n'

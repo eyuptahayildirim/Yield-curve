@@ -168,13 +168,31 @@ class LiveRunner:
                          json.dumps(durum, ensure_ascii=False, default=str).encode("utf-8"))
 
     def _safe_write(self, path: Path, data: bytes) -> bool:
+        """Önce .tmp + yer değiştirme (yarım dosya olmasın). Windows'ta hedef dosya açıksa ya da
+        OneDrive/antivirüs tutuyorsa yer değiştirme reddedilir; o zaman dosyanın içine doğrudan
+        yazılır (panel yarım okursa son iyi durumu gösterir)."""
         tmp = path.with_name(path.name + ".tmp")
-        for i in range(8):
+        err = None
+        if not getattr(self, "_no_replace", False):
+            for i in range(3):
+                try:
+                    tmp.write_bytes(data)
+                    tmp.replace(path)
+                    self._replace_fail = 0
+                    return True
+                except OSError as e:          # PermissionError [WinError 5/32]
+                    err = e
+                    time.sleep(0.05 * (i + 1))
+            self._replace_fail = getattr(self, "_replace_fail", 0) + 1
+            if self._replace_fail >= 5:       # sürekli reddediliyorsa bundan sonra doğrudan yaz
+                self._no_replace = True
+        for i in range(5):
             try:
-                tmp.write_bytes(data)
-                tmp.replace(path)
+                with open(path, "r+b" if path.exists() else "wb") as f:
+                    f.write(data)
+                    f.truncate()
                 return True
-            except OSError as e:          # PermissionError [WinError 5/32]: dosya o an açık
+            except OSError as e:
                 err = e
                 time.sleep(0.05 * (i + 1))
         self._write_fail = getattr(self, "_write_fail", 0) + 1

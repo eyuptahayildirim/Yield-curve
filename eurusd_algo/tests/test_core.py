@@ -1,4 +1,5 @@
 """Temel kontroller: python -m pytest tests  (ya da python tests/test_core.py)"""
+import json
 import sys
 from pathlib import Path
 
@@ -242,7 +243,9 @@ def test_locked_status_file_does_not_stop_trading(tmp_path):
             r.on_quote(t0 + pd.Timedelta(seconds=k), {"bid": 1.0716, "ask": 1.0717})
     finally:
         Path.replace = orig
-    assert len(r.live_ticks) == 2 and any("yazılamadı" in m for m in msgs)
+    assert len(r.live_ticks) == 2
+    d = json.loads((tmp_path / "canli" / "durum.json").read_text(encoding="utf-8"))   # doğrudan yazıldı
+    assert d["bid"] == 1.0716 and r._no_replace
 
 if __name__ == "__main__":
     import tempfile
