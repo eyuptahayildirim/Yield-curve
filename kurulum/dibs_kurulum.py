@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""DİBS getiri eğrisi + EURUSD algo — TEK DOSYALIK KURULUM  (sürüm 0.8.3, üretim 2026-12-17)
+"""DİBS getiri eğrisi + EURUSD algo — TEK DOSYALIK KURULUM  (sürüm 0.8.4, üretim 2026-12-18)
 
 Çalıştırma
     Windows + Anaconda: yanındaki Kurulumu_Baslat.bat dosyasına çift tıklayın (Anaconda'yı
@@ -43,8 +43,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.8.3"
-BUILT = "2026-12-17"
+VERSION = "0.8.4"
+BUILT = "2026-12-18"
 PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
 # Önceki sürümlerin bu dosyalarının özetleri: sizinki bunlardan biriyle aynıysa (hiç
 # değiştirmediyseniz) yeni sürümle güncellenir; değiştirdiyseniz korunur.
@@ -1127,7 +1127,7 @@ FILES['demo_synthetic.py'] = (
 
 FILES['dibs_curve/__init__.py'] = (
     '"""DİBS getiri eğrisi — trading odaklı, iki katmanlı model."""\n'
-    '__version__ = "0.8.3"\n'
+    '__version__ = "0.8.4"\n'
 )
 
 FILES['dibs_curve/analytics.py'] = (
@@ -9117,9 +9117,26 @@ FILES['eurusd_algo/algo/live.py'] = (
     '                         for x in L.trades],\n'
     '            "grafik": chart,\n'
     '        }\n'
-    '        tmp = self.session / "durum.json.tmp"\n'
-    '        tmp.write_text(json.dumps(durum, ensure_ascii=False, default=str), encoding="utf-8")\n'
-    '        tmp.replace(self.session / "durum.json")   # panel yarım dosya okumasın\n'
+    "        # panel yarım dosya okumasın: önce .tmp, sonra yer değiştir. Windows'ta panel (ya da\n"
+    '        # antivirüs) dosyayı o an okuyorsa yer değiştirme reddedilir: kısa bekleyip tekrar dene,\n'
+    "        # olmazsa bu yazımı atla (2 sn sonra yenisi yazılır). Ekran dosyası trade'i asla durdurmaz.\n"
+    '        self._safe_write(self.session / "durum.json",\n'
+    '                         json.dumps(durum, ensure_ascii=False, default=str).encode("utf-8"))\n'
+    '\n'
+    '    def _safe_write(self, path: Path, data: bytes) -> bool:\n'
+    '        tmp = path.with_name(path.name + ".tmp")\n'
+    '        for i in range(8):\n'
+    '            try:\n'
+    '                tmp.write_bytes(data)\n'
+    '                tmp.replace(path)\n'
+    '                return True\n'
+    '            except OSError as e:          # PermissionError [WinError 5/32]: dosya o an açık\n'
+    '                err = e\n'
+    '                time.sleep(0.05 * (i + 1))\n'
+    '        self._write_fail = getattr(self, "_write_fail", 0) + 1\n'
+    '        if self._write_fail in (1, 10) or self._write_fail % 500 == 0:\n'
+    '            self.log(f"[uyarı] {path.name} yazılamadı ({self._write_fail}. kez), devam ediliyor: {err}")\n'
+    '        return False\n'
     '\n'
     '    def _load_engine(self) -> PaperEngine:\n'
     '        if (self.persist or self.session) and not self.fresh and self.state_path.exists():\n'
@@ -9182,7 +9199,7 @@ FILES['eurusd_algo/algo/live.py'] = (
     '            t = self.engine.ledger.trades[-1]\n'
     '            self.log(f"{ts:%H:%M:%S} UTC  KAPANDI ({why})  {t.side}  {t.pips:+.1f} pip  {t.pnl_usd:+,.0f} USD")\n'
     '            if self.persist or self.session:\n'
-    '                self.state_path.write_bytes(pickle.dumps(self.engine))\n'
+    '                self._safe_write(self.state_path, pickle.dumps(self.engine))\n'
     '            self._write_status(force=True)\n'
     '        else:\n'
     '            self._write_status()\n'
@@ -9233,7 +9250,7 @@ FILES['eurusd_algo/algo/live.py'] = (
     '        write_report(self.engine.ledger, self.cfg, ts, mid, None, self.note, extra)\n'
     '        (self.out / "oneri.json").write_text(json.dumps(extra["recommendation"], indent=2, ensure_ascii=False))\n'
     '        if self.persist or self.session:\n'
-    '            self.state_path.write_bytes(pickle.dumps(self.engine))\n'
+    '            self._safe_write(self.state_path, pickle.dumps(self.engine))\n'
     '        if rec and rec.action in ("AL", "SAT") and self.engine.ledger.open_trade is None:\n'
     '            self.log(f"{ts:%H:%M} UTC  öneri {rec.action} (pozisyon açılmadı)  giriş {rec.entry:.5f}  stop {rec.stop_loss:.5f} "\n'
     '                     f"({rec.sl_pips:.0f} pip)  kâr al {rec.take_profit:.5f} ({rec.tp_pips:.0f} pip)  P(yukarı) {p_up:.3f}")\n'
@@ -11115,6 +11132,28 @@ FILES['eurusd_algo/tests/test_core.py'] = (
     '    r.on_quote(t0 + pd.Timedelta(minutes=40), None)    # piyasa kapalı: bayat fiyatla bar üretme\n'
     '    assert len(r.live_ticks) == 6\n'
     '\n'
+    '\n'
+    'def test_locked_status_file_does_not_stop_trading(tmp_path):\n'
+    '    """Windows\'ta panel durum.json\'u okurken yer değiştirme reddedilirse program durmamalı."""\n'
+    '    from algo.live import LiveRunner\n'
+    '    cfg = Config()\n'
+    '    cfg.report.out_dir = str(tmp_path / "out")\n'
+    '    cfg.live.live_dir = str(tmp_path / "live")\n'
+    '    msgs = []\n'
+    '    r = LiveRunner(cfg, QCogModel(), None, persist=False, session_dir=str(tmp_path / "canli"), fresh=True, log=msgs.append)\n'
+    '    orig = Path.replace\n'
+    '\n'
+    '    def kilitli(self, target):\n'
+    '        raise PermissionError(5, "Access is denied")\n'
+    '    Path.replace = kilitli\n'
+    '    try:\n'
+    '        t0 = pd.Timestamp("2025-01-07 08:00:05", tz="UTC")\n'
+    '        for k in range(130):\n'
+    '            r.on_quote(t0 + pd.Timedelta(seconds=k), {"bid": 1.0716, "ask": 1.0717})\n'
+    '    finally:\n'
+    '        Path.replace = orig\n'
+    '    assert len(r.live_ticks) == 2 and any("yazılamadı" in m for m in msgs)\n'
+    '\n'
     'if __name__ == "__main__":\n'
     '    import tempfile\n'
     '    test_fast_path_matches_matrix_math()\n'
@@ -11135,6 +11174,8 @@ FILES['eurusd_algo/tests/test_core.py'] = (
     '    test_training_validation_restarts_and_balance()\n'
     '    with tempfile.TemporaryDirectory() as d:\n'
     '        test_sparse_quotes_still_close_bars(Path(d))\n'
+    '    with tempfile.TemporaryDirectory() as d:\n'
+    '        test_locked_status_file_does_not_stop_trading(Path(d))\n'
     '    print("tüm testler geçti")\n'
 )
 
@@ -12100,6 +12141,15 @@ FILES['panel.py'] = (
     '            except OSError:\n'
     '                pass\n'
     '\n'
+    '    def _durum(self):\n'
+    '        # canlı program dosyayı tam o an yeniliyorsa okuma başarısız olabilir: son iyi kopyayı göster\n'
+    '        d = _json_file(EUR_LIVE / "durum.json")\n'
+    '        if d is not None:\n'
+    '            self._son_durum = d\n'
+    '        elif not (EUR_LIVE / "durum.json").exists():\n'
+    '            self._son_durum = None\n'
+    '        return getattr(self, "_son_durum", None)\n'
+    '\n'
     '    def status(self) -> dict:\n'
     '        lines = []\n'
     '        if self.log_path.exists():\n'
@@ -12111,7 +12161,7 @@ FILES['panel.py'] = (
     '            self.rc = self.proc.returncode\n'
     '        return {"calisiyor": self.running, "kaynak": self.source, "kaynak_ad": LIVE_SOURCES.get(self.source),\n'
     '                "basladi": self.started.strftime("%H:%M:%S") if self.started else None, "rc": self.rc,\n'
-    '                "kaynaklar": LIVE_SOURCES, "log": lines, "durum": _json_file(EUR_LIVE / "durum.json")}\n'
+    '                "kaynaklar": LIVE_SOURCES, "log": lines, "durum": self._durum()}\n'
     '\n'
     '\n'
     'LIVE = LiveTrade()\n'

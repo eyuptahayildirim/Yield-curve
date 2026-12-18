@@ -222,6 +222,28 @@ def test_sparse_quotes_still_close_bars(tmp_path):
     r.on_quote(t0 + pd.Timedelta(minutes=40), None)    # piyasa kapalı: bayat fiyatla bar üretme
     assert len(r.live_ticks) == 6
 
+
+def test_locked_status_file_does_not_stop_trading(tmp_path):
+    """Windows'ta panel durum.json'u okurken yer değiştirme reddedilirse program durmamalı."""
+    from algo.live import LiveRunner
+    cfg = Config()
+    cfg.report.out_dir = str(tmp_path / "out")
+    cfg.live.live_dir = str(tmp_path / "live")
+    msgs = []
+    r = LiveRunner(cfg, QCogModel(), None, persist=False, session_dir=str(tmp_path / "canli"), fresh=True, log=msgs.append)
+    orig = Path.replace
+
+    def kilitli(self, target):
+        raise PermissionError(5, "Access is denied")
+    Path.replace = kilitli
+    try:
+        t0 = pd.Timestamp("2025-01-07 08:00:05", tz="UTC")
+        for k in range(130):
+            r.on_quote(t0 + pd.Timedelta(seconds=k), {"bid": 1.0716, "ask": 1.0717})
+    finally:
+        Path.replace = orig
+    assert len(r.live_ticks) == 2 and any("yazılamadı" in m for m in msgs)
+
 if __name__ == "__main__":
     import tempfile
     test_fast_path_matches_matrix_math()
@@ -242,4 +264,6 @@ if __name__ == "__main__":
     test_training_validation_restarts_and_balance()
     with tempfile.TemporaryDirectory() as d:
         test_sparse_quotes_still_close_bars(Path(d))
+    with tempfile.TemporaryDirectory() as d:
+        test_locked_status_file_does_not_stop_trading(Path(d))
     print("tüm testler geçti")

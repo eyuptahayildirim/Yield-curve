@@ -184,6 +184,15 @@ class LiveTrade:
             except OSError:
                 pass
 
+    def _durum(self):
+        # canlı program dosyayı tam o an yeniliyorsa okuma başarısız olabilir: son iyi kopyayı göster
+        d = _json_file(EUR_LIVE / "durum.json")
+        if d is not None:
+            self._son_durum = d
+        elif not (EUR_LIVE / "durum.json").exists():
+            self._son_durum = None
+        return getattr(self, "_son_durum", None)
+
     def status(self) -> dict:
         lines = []
         if self.log_path.exists():
@@ -195,7 +204,7 @@ class LiveTrade:
             self.rc = self.proc.returncode
         return {"calisiyor": self.running, "kaynak": self.source, "kaynak_ad": LIVE_SOURCES.get(self.source),
                 "basladi": self.started.strftime("%H:%M:%S") if self.started else None, "rc": self.rc,
-                "kaynaklar": LIVE_SOURCES, "log": lines, "durum": _json_file(EUR_LIVE / "durum.json")}
+                "kaynaklar": LIVE_SOURCES, "log": lines, "durum": self._durum()}
 
 
 LIVE = LiveTrade()

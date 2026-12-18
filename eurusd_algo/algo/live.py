@@ -161,9 +161,26 @@ class LiveRunner:
                          for x in L.trades],
             "grafik": chart,
         }
-        tmp = self.session / "durum.json.tmp"
-        tmp.write_text(json.dumps(durum, ensure_ascii=False, default=str), encoding="utf-8")
-        tmp.replace(self.session / "durum.json")   # panel yarım dosya okumasın
+        # panel yarım dosya okumasın: önce .tmp, sonra yer değiştir. Windows'ta panel (ya da
+        # antivirüs) dosyayı o an okuyorsa yer değiştirme reddedilir: kısa bekleyip tekrar dene,
+        # olmazsa bu yazımı atla (2 sn sonra yenisi yazılır). Ekran dosyası trade'i asla durdurmaz.
+        self._safe_write(self.session / "durum.json",
+                         json.dumps(durum, ensure_ascii=False, default=str).encode("utf-8"))
+
+    def _safe_write(self, path: Path, data: bytes) -> bool:
+        tmp = path.with_name(path.name + ".tmp")
+        for i in range(8):
+            try:
+                tmp.write_bytes(data)
+                tmp.replace(path)
+                return True
+            except OSError as e:          # PermissionError [WinError 5/32]: dosya o an açık
+                err = e
+                time.sleep(0.05 * (i + 1))
+        self._write_fail = getattr(self, "_write_fail", 0) + 1
+        if self._write_fail in (1, 10) or self._write_fail % 500 == 0:
+            self.log(f"[uyarı] {path.name} yazılamadı ({self._write_fail}. kez), devam ediliyor: {err}")
+        return False
 
     def _load_engine(self) -> PaperEngine:
         if (self.persist or self.session) and not self.fresh and self.state_path.exists():
@@ -226,7 +243,7 @@ class LiveRunner:
             t = self.engine.ledger.trades[-1]
             self.log(f"{ts:%H:%M:%S} UTC  KAPANDI ({why})  {t.side}  {t.pips:+.1f} pip  {t.pnl_usd:+,.0f} USD")
             if self.persist or self.session:
-                self.state_path.write_bytes(pickle.dumps(self.engine))
+                self._safe_write(self.state_path, pickle.dumps(self.engine))
             self._write_status(force=True)
         else:
             self._write_status()
@@ -277,7 +294,7 @@ class LiveRunner:
         write_report(self.engine.ledger, self.cfg, ts, mid, None, self.note, extra)
         (self.out / "oneri.json").write_text(json.dumps(extra["recommendation"], indent=2, ensure_ascii=False))
         if self.persist or self.session:
-            self.state_path.write_bytes(pickle.dumps(self.engine))
+            self._safe_write(self.state_path, pickle.dumps(self.engine))
         if rec and rec.action in ("AL", "SAT") and self.engine.ledger.open_trade is None:
             self.log(f"{ts:%H:%M} UTC  öneri {rec.action} (pozisyon açılmadı)  giriş {rec.entry:.5f}  stop {rec.stop_loss:.5f} "
                      f"({rec.sl_pips:.0f} pip)  kâr al {rec.take_profit:.5f} ({rec.tp_pips:.0f} pip)  P(yukarı) {p_up:.3f}")
