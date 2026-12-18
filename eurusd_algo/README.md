@@ -53,7 +53,7 @@ Her dakika kapanışında öneri güncellenir (`outputs/oneri.json` ve sayfanın
 Gelen her kotasyon `data/live/` altına yazılır; bu da zamanla saniyelik eğitim verisi olur.
 Panelden ya da `--yeni-oturum` ile başlatılınca P&L sıfırdan sayılır (eski oturum
 `outputs/canli/arsiv/` altına alınır); bayrak olmadan komut satırından açılırsa sanal hesap kaldığı
-yerden devam eder. Oturum durumu `outputs/canli/durum.json` dosyasındadır (panel bunu okur).
+yerden devam eder. Oturum durumu `outputs/canli/ekran/` altındaki en yeni `durum_*.json` dosyasındadır (panel bunu okur).
 Stop ve kâr al her kotasyonda kontrol edilir, dakika sonunu beklemez.
 
 ## GS market depth ekranı (API yok)

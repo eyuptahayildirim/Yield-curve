@@ -219,13 +219,13 @@ def test_sparse_quotes_still_close_bars(tmp_path):
     for k in range(1, 6 * 60):                         # 6 dk boyunca yalnız kalp atışı
         r.on_quote(t0 + pd.Timedelta(seconds=k), None)
     assert len(r.live_ticks) == 6 and len(r.chart) == 6     # 08:00-08:05 dakikaları
-    assert (tmp_path / "canli" / "durum.json").exists()
+    assert len(list((tmp_path / "canli" / "ekran").glob("durum_*.json"))) == 1
     r.on_quote(t0 + pd.Timedelta(minutes=40), None)    # piyasa kapalı: bayat fiyatla bar üretme
     assert len(r.live_ticks) == 6
 
 
 def test_locked_status_file_does_not_stop_trading(tmp_path):
-    """Windows'ta panel durum.json'u okurken yer değiştirme reddedilirse program durmamalı."""
+    """Windows'ta yer değiştirme reddedilse de (kilitli dosya) ekran güncellenmeli, program durmamalı."""
     from algo.live import LiveRunner
     cfg = Config()
     cfg.report.out_dir = str(tmp_path / "out")
@@ -244,8 +244,9 @@ def test_locked_status_file_does_not_stop_trading(tmp_path):
     finally:
         Path.replace = orig
     assert len(r.live_ticks) == 2
-    d = json.loads((tmp_path / "canli" / "durum.json").read_text(encoding="utf-8"))   # doğrudan yazıldı
-    assert d["bid"] == 1.0716 and r._no_replace
+    f = sorted((tmp_path / "canli" / "ekran").glob("durum_*.json"))[-1]
+    d = json.loads(f.read_text(encoding="utf-8"))
+    assert d["bid"] == 1.0716
 
 if __name__ == "__main__":
     import tempfile

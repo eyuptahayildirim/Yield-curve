@@ -186,11 +186,17 @@ class LiveTrade:
 
     def _durum(self):
         # canlı program dosyayı tam o an yeniliyorsa okuma başarısız olabilir: son iyi kopyayı göster
-        d = _json_file(EUR_LIVE / "durum.json")
-        if d is not None:
-            self._son_durum = d
-        elif not (EUR_LIVE / "durum.json").exists():
+        # canlı program her seferinde yeni dosya yazar (ekran/durum_*.json): en yenisini oku
+        dosyalar = sorted((EUR_LIVE / "ekran").glob("durum_*.json"), reverse=True)[:3]
+        if not dosyalar and (EUR_LIVE / "durum.json").exists():     # eski sürüm
+            dosyalar = [EUR_LIVE / "durum.json"]
+        if not dosyalar:
             self._son_durum = None
+        for f in dosyalar:
+            d = _json_file(f)
+            if d is not None:
+                self._son_durum = d
+                break
         return getattr(self, "_son_durum", None)
 
     def status(self) -> dict:

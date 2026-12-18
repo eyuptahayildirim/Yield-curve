@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""DİBS getiri eğrisi + EURUSD algo — TEK DOSYALIK KURULUM  (sürüm 0.8.5, üretim 2026-12-18)
+"""DİBS getiri eğrisi + EURUSD algo — TEK DOSYALIK KURULUM  (sürüm 0.8.6, üretim 2026-12-18)
 
 Çalıştırma
     Windows + Anaconda: yanındaki Kurulumu_Baslat.bat dosyasına çift tıklayın (Anaconda'yı
@@ -43,7 +43,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.8.5"
+VERSION = "0.8.6"
 BUILT = "2026-12-18"
 PRESERVE = {"settings.py", "universe.csv", "events.csv", "ppk_scenarios.csv"}
 # Önceki sürümlerin bu dosyalarının özetleri: sizinki bunlardan biriyle aynıysa (hiç
@@ -1127,7 +1127,7 @@ FILES['demo_synthetic.py'] = (
 
 FILES['dibs_curve/__init__.py'] = (
     '"""DİBS getiri eğrisi — trading odaklı, iki katmanlı model."""\n'
-    '__version__ = "0.8.5"\n'
+    '__version__ = "0.8.6"\n'
 )
 
 FILES['dibs_curve/analytics.py'] = (
@@ -7495,7 +7495,7 @@ FILES['eurusd_algo/README.md'] = (
     'Gelen her kotasyon `data/live/` altına yazılır; bu da zamanla saniyelik eğitim verisi olur.\n'
     'Panelden ya da `--yeni-oturum` ile başlatılınca P&L sıfırdan sayılır (eski oturum\n'
     '`outputs/canli/arsiv/` altına alınır); bayrak olmadan komut satırından açılırsa sanal hesap kaldığı\n'
-    'yerden devam eder. Oturum durumu `outputs/canli/durum.json` dosyasındadır (panel bunu okur).\n'
+    'yerden devam eder. Oturum durumu `outputs/canli/ekran/` altındaki en yeni `durum_*.json` dosyasındadır (panel bunu okur).\n'
     'Stop ve kâr al her kotasyonda kontrol edilir, dakika sonunu beklemez.\n'
     '\n'
     '## GS market depth ekranı (API yok)\n'
@@ -8990,7 +8990,7 @@ FILES['eurusd_algo/algo/live.py'] = (
     '    def __init__(self, cfg: Config, model: QCogModel, history: pd.DataFrame | None, note: str = "",\n'
     '                 persist: bool = True, log=print, session_dir: str | None = None, fresh: bool = False,\n'
     '                 source_name: str = ""):\n'
-    '        """session_dir verilirse canlı oturum o klasörde tutulur (durum.json panel ekranını besler).\n'
+    '        """session_dir verilirse canlı oturum o klasörde tutulur (ekran/durum_*.json panel ekranını besler).\n'
     '        fresh=True: sanal hesap sıfırdan başlar (P&L 0), eski oturum arşivlenir."""\n'
     '        self.cfg, self.model, self.log, self.note, self.persist = cfg, model, log, note, persist\n'
     '        self.out = Path(cfg.report.out_dir)\n'
@@ -9021,13 +9021,31 @@ FILES['eurusd_algo/algo/live.py'] = (
     '\n'
     '    # ------------------------------------------------------------ oturum (panel ekranı)\n'
     '    def _archive_session(self) -> None:\n'
-    '        old = self.session / "durum.json"\n'
-    '        if old.exists() or self.state_path.exists():\n'
-    '            arc = self.session / "arsiv" / pd.Timestamp.now().strftime("%Y%m%d_%H%M%S")\n'
-    '            arc.mkdir(parents=True, exist_ok=True)\n'
-    '            for f in ("durum.json", "state.pkl", "islemler.csv"):\n'
-    '                if (self.session / f).exists():\n'
-    '                    (self.session / f).replace(arc / f)\n'
+    '        files = [self.session / f for f in ("durum.json", "state.pkl", "islemler.csv")]\n'
+    '        files += sorted((self.session / "ekran").glob("durum_*.json"))[-1:]\n'
+    '        if not any(f.exists() for f in files):\n'
+    '            return\n'
+    '        arc = self.session / "arsiv" / pd.Timestamp.now().strftime("%Y%m%d_%H%M%S")\n'
+    '        arc.mkdir(parents=True, exist_ok=True)\n'
+    '        for f in files:\n'
+    '            if f.exists():\n'
+    '                try:\n'
+    '                    f.replace(arc / f.name)\n'
+    "                except OSError:     # Windows'ta kilitli dosya: kopyala, kalanı yeni oturumu etkilemez\n"
+    '                    try:\n'
+    '                        (arc / f.name).write_bytes(f.read_bytes())\n'
+    '                        f.unlink()\n'
+    '                    except OSError:\n'
+    '                        pass\n'
+    '        self._clean_screens(keep=None)\n'
+    '\n'
+    '    def _clean_screens(self, keep) -> None:\n'
+    '        for f in (self.session / "ekran").glob("durum_*.json"):\n'
+    '            if f != keep:\n'
+    '                try:\n'
+    '                    f.unlink()\n'
+    '                except OSError:\n'
+    '                    pass\n'
     '\n'
     '    def _history_chart(self) -> list:\n'
     '        h = self.history\n'
@@ -9120,8 +9138,16 @@ FILES['eurusd_algo/algo/live.py'] = (
     "        # panel yarım dosya okumasın: önce .tmp, sonra yer değiştir. Windows'ta panel (ya da\n"
     '        # antivirüs) dosyayı o an okuyorsa yer değiştirme reddedilir: kısa bekleyip tekrar dene,\n'
     "        # olmazsa bu yazımı atla (2 sn sonra yenisi yazılır). Ekran dosyası trade'i asla durdurmaz.\n"
-    '        self._safe_write(self.session / "durum.json",\n'
-    '                         json.dumps(durum, ensure_ascii=False, default=str).encode("utf-8"))\n'
+    '        # Her yazım YENİ bir dosya (ekran/durum_<oturum>_<sıra>.json); panel en yenisini okur.\n'
+    "        # Windows'ta (Masaüstü/OneDrive, antivirüs, panelin o anki okuması) aynı dosyanın üzerine\n"
+    '        # yazmak ya da yer değiştirmek reddedilebiliyor; yeni ad bu kilitlerin hiçbirine takılmaz.\n'
+    '        # Eski dosyalar silinmeye çalışılır, silinemeyen kalsa da daha yeni ad onu geçer.\n'
+    '        self._seq = getattr(self, "_seq", 0) + 1\n'
+    '        d = self.session / "ekran"\n'
+    '        d.mkdir(exist_ok=True)\n'
+    '        path = d / f"durum_{self.started:%Y%m%d%H%M%S}_{self._seq:09d}.json"\n'
+    '        if self._safe_write(path, json.dumps(durum, ensure_ascii=False, default=str).encode("utf-8")):\n'
+    '            self._clean_screens(keep=path)\n'
     '\n'
     '    def _safe_write(self, path: Path, data: bytes) -> bool:\n'
     '        """Önce .tmp + yer değiştirme (yarım dosya olmasın). Windows\'ta hedef dosya açıksa ya da\n'
@@ -11147,13 +11173,13 @@ FILES['eurusd_algo/tests/test_core.py'] = (
     '    for k in range(1, 6 * 60):                         # 6 dk boyunca yalnız kalp atışı\n'
     '        r.on_quote(t0 + pd.Timedelta(seconds=k), None)\n'
     '    assert len(r.live_ticks) == 6 and len(r.chart) == 6     # 08:00-08:05 dakikaları\n'
-    '    assert (tmp_path / "canli" / "durum.json").exists()\n'
+    '    assert len(list((tmp_path / "canli" / "ekran").glob("durum_*.json"))) == 1\n'
     '    r.on_quote(t0 + pd.Timedelta(minutes=40), None)    # piyasa kapalı: bayat fiyatla bar üretme\n'
     '    assert len(r.live_ticks) == 6\n'
     '\n'
     '\n'
     'def test_locked_status_file_does_not_stop_trading(tmp_path):\n'
-    '    """Windows\'ta panel durum.json\'u okurken yer değiştirme reddedilirse program durmamalı."""\n'
+    '    """Windows\'ta yer değiştirme reddedilse de (kilitli dosya) ekran güncellenmeli, program durmamalı."""\n'
     '    from algo.live import LiveRunner\n'
     '    cfg = Config()\n'
     '    cfg.report.out_dir = str(tmp_path / "out")\n'
@@ -11172,8 +11198,9 @@ FILES['eurusd_algo/tests/test_core.py'] = (
     '    finally:\n'
     '        Path.replace = orig\n'
     '    assert len(r.live_ticks) == 2\n'
-    '    d = json.loads((tmp_path / "canli" / "durum.json").read_text(encoding="utf-8"))   # doğrudan yazıldı\n'
-    '    assert d["bid"] == 1.0716 and r._no_replace\n'
+    '    f = sorted((tmp_path / "canli" / "ekran").glob("durum_*.json"))[-1]\n'
+    '    d = json.loads(f.read_text(encoding="utf-8"))\n'
+    '    assert d["bid"] == 1.0716\n'
     '\n'
     'if __name__ == "__main__":\n'
     '    import tempfile\n'
@@ -12164,11 +12191,17 @@ FILES['panel.py'] = (
     '\n'
     '    def _durum(self):\n'
     '        # canlı program dosyayı tam o an yeniliyorsa okuma başarısız olabilir: son iyi kopyayı göster\n'
-    '        d = _json_file(EUR_LIVE / "durum.json")\n'
-    '        if d is not None:\n'
-    '            self._son_durum = d\n'
-    '        elif not (EUR_LIVE / "durum.json").exists():\n'
+    '        # canlı program her seferinde yeni dosya yazar (ekran/durum_*.json): en yenisini oku\n'
+    '        dosyalar = sorted((EUR_LIVE / "ekran").glob("durum_*.json"), reverse=True)[:3]\n'
+    '        if not dosyalar and (EUR_LIVE / "durum.json").exists():     # eski sürüm\n'
+    '            dosyalar = [EUR_LIVE / "durum.json"]\n'
+    '        if not dosyalar:\n'
     '            self._son_durum = None\n'
+    '        for f in dosyalar:\n'
+    '            d = _json_file(f)\n'
+    '            if d is not None:\n'
+    '                self._son_durum = d\n'
+    '                break\n'
     '        return getattr(self, "_son_durum", None)\n'
     '\n'
     '    def status(self) -> dict:\n'

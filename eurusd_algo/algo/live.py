@@ -34,7 +34,7 @@ class LiveRunner:
     def __init__(self, cfg: Config, model: QCogModel, history: pd.DataFrame | None, note: str = "",
                  persist: bool = True, log=print, session_dir: str | None = None, fresh: bool = False,
                  source_name: str = ""):
-        """session_dir verilirse canlı oturum o klasörde tutulur (durum.json panel ekranını besler).
+        """session_dir verilirse canlı oturum o klasörde tutulur (ekran/durum_*.json panel ekranını besler).
         fresh=True: sanal hesap sıfırdan başlar (P&L 0), eski oturum arşivlenir."""
         self.cfg, self.model, self.log, self.note, self.persist = cfg, model, log, note, persist
         self.out = Path(cfg.report.out_dir)
@@ -65,13 +65,31 @@ class LiveRunner:
 
     # ------------------------------------------------------------ oturum (panel ekranı)
     def _archive_session(self) -> None:
-        old = self.session / "durum.json"
-        if old.exists() or self.state_path.exists():
-            arc = self.session / "arsiv" / pd.Timestamp.now().strftime("%Y%m%d_%H%M%S")
-            arc.mkdir(parents=True, exist_ok=True)
-            for f in ("durum.json", "state.pkl", "islemler.csv"):
-                if (self.session / f).exists():
-                    (self.session / f).replace(arc / f)
+        files = [self.session / f for f in ("durum.json", "state.pkl", "islemler.csv")]
+        files += sorted((self.session / "ekran").glob("durum_*.json"))[-1:]
+        if not any(f.exists() for f in files):
+            return
+        arc = self.session / "arsiv" / pd.Timestamp.now().strftime("%Y%m%d_%H%M%S")
+        arc.mkdir(parents=True, exist_ok=True)
+        for f in files:
+            if f.exists():
+                try:
+                    f.replace(arc / f.name)
+                except OSError:     # Windows'ta kilitli dosya: kopyala, kalanı yeni oturumu etkilemez
+                    try:
+                        (arc / f.name).write_bytes(f.read_bytes())
+                        f.unlink()
+                    except OSError:
+                        pass
+        self._clean_screens(keep=None)
+
+    def _clean_screens(self, keep) -> None:
+        for f in (self.session / "ekran").glob("durum_*.json"):
+            if f != keep:
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
 
     def _history_chart(self) -> list:
         h = self.history
@@ -164,8 +182,16 @@ class LiveRunner:
         # panel yarım dosya okumasın: önce .tmp, sonra yer değiştir. Windows'ta panel (ya da
         # antivirüs) dosyayı o an okuyorsa yer değiştirme reddedilir: kısa bekleyip tekrar dene,
         # olmazsa bu yazımı atla (2 sn sonra yenisi yazılır). Ekran dosyası trade'i asla durdurmaz.
-        self._safe_write(self.session / "durum.json",
-                         json.dumps(durum, ensure_ascii=False, default=str).encode("utf-8"))
+        # Her yazım YENİ bir dosya (ekran/durum_<oturum>_<sıra>.json); panel en yenisini okur.
+        # Windows'ta (Masaüstü/OneDrive, antivirüs, panelin o anki okuması) aynı dosyanın üzerine
+        # yazmak ya da yer değiştirmek reddedilebiliyor; yeni ad bu kilitlerin hiçbirine takılmaz.
+        # Eski dosyalar silinmeye çalışılır, silinemeyen kalsa da daha yeni ad onu geçer.
+        self._seq = getattr(self, "_seq", 0) + 1
+        d = self.session / "ekran"
+        d.mkdir(exist_ok=True)
+        path = d / f"durum_{self.started:%Y%m%d%H%M%S}_{self._seq:09d}.json"
+        if self._safe_write(path, json.dumps(durum, ensure_ascii=False, default=str).encode("utf-8")):
+            self._clean_screens(keep=path)
 
     def _safe_write(self, path: Path, data: bytes) -> bool:
         """Önce .tmp + yer değiştirme (yarım dosya olmasın). Windows'ta hedef dosya açıksa ya da
